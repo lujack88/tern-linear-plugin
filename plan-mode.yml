@@ -1,6 +1,6 @@
 # omp --config overlay for chats started from the board; applies to that chat only.
-# The chat starts with `omp --advisor` (see Model.startCommand): no plan mode. A generic `task`
-# subagent (task role) reviews the plan; omp's advisor (advisor role) watches the build.
+# The chat starts with `omp --config` (see Model.startCommand): no plan mode and no advisor. A generic `task`
+# subagent (task role) reviews the plan; risk-sized reviewers check the PR before merge.
 task:
   # Generic prewalk: each `task` subagent plans on its @task model, then hands off to @smol
   # at its first edit/write. Read-only agents never hand off.
@@ -9,9 +9,3 @@ task:
   agentModelOverrides:
     reviewer: anthropic/claude-sonnet-5-5
     security-reviewer: anthropic/claude-opus-5-5
-# The advisor reviews each finished run, not every planning turn, and the chat waits for that review.
-# Only a blocker wakes a finished chat, so a late concern can't reopen merged work.
-advisor:
-  reviewMode: agent-end
-  syncBacklog: strict
-  continueSeverity: blocker
