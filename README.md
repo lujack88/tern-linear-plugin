@@ -513,7 +513,8 @@ The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots),
 `Auto · no folder` or `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
-against the slots, unless CI watch saw its PR merged or closed. Each issue
+against the slots, unless its issue is done or CI watch saw its PR merged or
+closed. Each issue
 auto-starts at most once; **▷ Start** still works.
 
 The budget gate reads `omp usage`, at most every 5 minutes. No new chat starts

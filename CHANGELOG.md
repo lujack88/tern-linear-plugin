@@ -41,6 +41,8 @@ Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest firs
 - Chat state no longer freezes when the status loop stops; the board drops chat
   state the window has not refreshed for 15 s.
 - CI watch no longer acts before it knows the chats.
+- A chat still working on an issue that is already done no longer holds an
+  auto-start slot.
 
 ## 0.12.0 — 2026-12-09
 

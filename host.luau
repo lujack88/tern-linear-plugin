@@ -418,11 +418,15 @@ local function autoFolder(state: State): string?
 	return nil
 end
 
--- Issue id → its linked chat's agent state, leaving out chats whose PR is merged or closed.
+-- Issue id → its linked chat's agent state, leaving out chats whose work is over: the Issue is done
+-- (its chat may still be tidying up), or its PR is merged or closed.
 local function linkedStates(state: State): { [string]: string }
 	local out: { [string]: string } = {}
 	for id, a in state.agents do
-		if not state.prDone[id] then
+		local issue = find(state, id)
+		local stateId = if issue then Model.effective(issue, state.overlay) else nil
+		local st = if stateId then Model.stateById(state.states, stateId) else nil
+		if not state.prDone[id] and not (st and st.type == "completed") then
 			out[id] = a.state
 		end
 	end
