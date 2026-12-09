@@ -25,7 +25,7 @@ fixed Linear palette.
 - [Auto-start](#auto-start), [CI watch](#ci-watch) and
   [Cleaning up worktrees](#cleaning-up-worktrees).
 - **Labels ▾** in the selection bar for many issues at once.
-- Plans are reviewed in Plannotator (`omp --plan`), bulk Start opens one chat
+- Plans are reviewed by a subagent, escalating only risky ones to Plannotator; omp's advisor watches the build; bulk Start opens one chat
   per issue, and the ticket brief is shorter.
 
 Earlier: **0.8.0** (Start several issues, Send to chat, nested sub-issues, an
@@ -327,7 +327,7 @@ untouched keeps the template's own formatting.
 | Start in omp | click **▷ Start** on a row or in the issue view; on a card, click the **▷** at its bottom-right, then **▷ New chat** |
 | Start or send to a session | click a row's **▾** (the right part of its **▷ Start** split button) or a card's **▷**: **▷ New chat**, or **Send to a session ▸** (the **Send to chat ▸** list) |
 
-Start opens a new omp chat in plan mode. Its first message is the issue:
+Start opens a new omp chat with omp's advisor on. Its first message is the issue:
 identifier, title, URL, State, priority, assignee, labels and description
 (fields the issue leaves unset are left out), then the workflow:
 
@@ -335,14 +335,14 @@ identifier, title, URL, State, priority, assignee, labels and description
   attachments, sub-issues, parent, blockers, branch name), since the
   description may be empty or stale. If the issue is Done, Canceled or blocked
   by an open issue, omp stops and asks you. The scope is the issue plus
-  anything omp judges related; it names every extra issue in the plan, and you
-  approve the scope with the plan.
+  anything omp judges related; it names every extra issue in the plan, and the
+  plan review approves the scope with the plan.
 - **Hard stops**: omp asks you and waits at four points, and nowhere else:
-  plan approval; the look check, when the plan has one; before a merge that
+  a plan the plan review escalates; the look check, when the plan has one; before a merge that
   changes migrations, auth, payments, RLS or security-definer SQL, touches more
   than 15 files or 500 lines, could not be run in QA, or a reviewer says needs
   human QA (omp tells you why); and whenever the work becomes much larger or
-  riskier than planned.
+  riskier than planned, or the advisor raises a blocker about risk or scope.
 
 Then four steps:
 
@@ -352,10 +352,18 @@ Then four steps:
    its other decisions as defaults in the plan. It decides whether a look
    check (up to 3 visual
    variants) is needed, and writes the plan to `.plans/<ID>.md` with
-   skill://show-me's diagrams inside. It submits the plan to Plannotator, whose
-   review opens in a Tern browser block beside the chat: approve it, or
-   annotate it and send it back. Nothing is implemented until you approve; then
-   it writes the domain-modeling docs.
+   skill://show-me's diagrams inside. A generic `task` subagent (your `task`
+   model role) reviews it against the issue and AGENTS.md and answers approve,
+   revise (at most 2 rounds) or escalate. It escalates plans that change
+   migrations, auth, payments, RLS, security-definer SQL or dependencies, touch
+   more than 15 files, or rest on an unclear issue. Only an escalated plan opens
+   in Plannotator beside the chat: approve it, or annotate it and send it back.
+   Nothing is implemented before approval; then it writes the domain-modeling
+   docs.
+
+   omp's advisor (your `advisor` model role, set in `plan-mode.yml`) reviews
+   each finished run against the approved plan. Only its blockers wake a
+   finished chat. A `WATCHDOG.yml` in the repo sets what it watches for.
 2. **Build**: omp moves the issue(s) to In Progress, comments the plan, and
    works in its own git worktree from fresh `origin/main` on Linear's branch
    name. Implementation goes to task subagents (parallel for independent
@@ -450,8 +458,8 @@ while Claude's 5-hour or 7-day window is at 80% or more, or when usage can't be
 read.
 
 Auto-start runs only while a Board is open, after each sync. The chat starts
-exactly as **▷ Start** does: its own tab, plan mode, so it stops at plan
-approval and at the hard stops. It runs in the project folder: the most recent
+exactly as **▷ Start** does: its own tab, plan review and advisor, so it stops
+only at an escalated plan and the hard stops. It runs in the project folder: the most recent
 Start folder, else a linked chat's folder, else the board's folder.
 
 ## CI watch

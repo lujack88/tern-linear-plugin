@@ -32,10 +32,11 @@ loads the description when the issue view has not, writes a one-item list of
 chat's first message (`Model.startPrompt`). The window answers with
 `{act = "started"}`, takes and clears the kv entry, and opens an omp chat per item
 in the item's `cwd`, else the board pane's cwd, else `~`. The command is
-`Model.startCommand`: `omp --plan --config <plugin dir>/plan-mode.yml`. `--plan`
-starts the Plannotator omp plugin's plan mode (omp's own plan mode stays off), and
-the overlay sets `task.prewalk`
-and the reviewer models (`task.agentModelOverrides`) for this chat only; plus
+`Model.startCommand`: `omp --advisor --config <plugin dir>/plan-mode.yml`. `--advisor`
+attaches omp's advisor (the `advisor` model role, plus the repo's `WATCHDOG.yml`); there
+is no plan mode, since a `task` subagent reviews the plan and only an escalated plan
+opens in Plannotator. The overlay sets `task.prewalk`, the reviewer models
+(`task.agentModelOverrides`) and the advisor cadence (`advisor.*`) for this chat only; plus
 `--model <model>` and `--thinking <level>` when the item has them. A value that is
 not safe on a command line is left out. Only the Tasks View card sets `model`,
 `thinking` and `cwd` (its Model, Thinking and Project pills); a picked folder goes

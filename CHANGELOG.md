@@ -2,6 +2,16 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+### Changed
+
+- Plans no longer wait for you. A `task` subagent reviews each plan against the
+  issue and AGENTS.md and approves it, sends it back (at most 2 rounds) or
+  escalates it; only escalated plans (migrations, auth, payments, RLS,
+  dependencies, more than 15 files, unclear issues) open in Plannotator.
+- Chats start with omp's advisor (`omp --advisor`): it reviews each finished
+  run against the approved plan, and only its blockers wake a finished chat. A
+  repo's `WATCHDOG.yml` sets what it watches for.
+
 ## 0.10.0 — 2026-11-13 (#9)
 
 ### Changed
