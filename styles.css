@@ -125,6 +125,13 @@
 		color: var(--accent-ink, var(--tv-fg));
 	}
 
+	& .lt-size-label {
+		align-self: center;
+		padding: 0 2px 0 6px;
+		font-size: 11px;
+		color: var(--lt-muted);
+	}
+
 	& .lt-mine {
 		height: 24px;
 		border: 1px solid var(--lt-line);
@@ -448,6 +455,8 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
+		/* A card taller than its content keeps the chips on its bottom edge. */
+		margin-top: auto;
 	}
 
 	/* Workflow state icons */

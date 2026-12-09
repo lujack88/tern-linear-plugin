@@ -32,14 +32,15 @@ loads the description when the issue view has not, writes a one-item list of
 chat's first message (`Model.startPrompt`). The window answers with
 `{act = "started"}`, takes and clears the kv entry, and opens an omp chat per item
 in the item's `cwd`, else the board pane's cwd, else `~`. The command is
-`Model.startCommand`: `omp --plan --config <plugin dir>/plan-mode.yml`. `--plan`
-starts the Plannotator omp plugin's plan mode (omp's own plan mode stays off), and
-the overlay sets `task.prewalk`
-and the reviewer models (`task.agentModelOverrides`) for this chat only; plus
+`Model.startCommand`: `omp --advisor --config <plugin dir>/plan-mode.yml`. `--advisor`
+attaches omp's advisor (the `advisor` model role, plus the repo's `WATCHDOG.yml`); there
+is no plan mode, since a `task` subagent reviews the plan and only an escalated plan
+opens in Plannotator. The overlay sets `task.prewalk`, the reviewer models
+(`task.agentModelOverrides`) and the advisor cadence (`advisor.*`) for this chat only; plus
 `--model <model>` and `--thinking <level>` when the item has them. A value that is
 not safe on a command line is left out. Only the Tasks View card sets `model`,
 `thinking` and `cwd` (its Model, Thinking and Project pills); a picked folder goes
-to the front of kv `linear-todo.folders`. A failed description fetch still starts
+to the front of kv `linear-todo.folders.<teamId>`. A failed description fetch still starts
 the chat; the prompt says the description could not be loaded.
 The bulk bar's **▷ Start** and the selection menu's **▷ Start in omp** use the same
 path for up to 10 issues, without picks: the descriptions load in parallel, and
@@ -112,7 +113,9 @@ halves.
 | `linear-todo.mine` | `true` while the Mine toggle is on. |
 | `linear-todo.folded` | `{[stateId] = true}` for collapsed columns / List groups. The Tasks View's Backlog and Done groups are not stored; they start folded. |
 | `linear-todo.links` | `{[issueId] = pane}`: the chat each Start or Send to chat used; written by the window half only. |
-| `linear-todo.folders` | Recent Project folders picked on the Tasks View card, most recent first, at most 8. |
+| `linear-todo.folders.<teamId>` | The team's recent Project folders picked on the Tasks View card, most recent first, at most 8. Auto-start and CI watch run in the first. |
+| `linear-todo.autoStarted` | `{[issueId] = epoch}`: issues auto-start has handed over (each starts at most once). |
+| `linear-todo.autoSkipped` | `{[issueId] = updatedAt}` for issues auto-start found not ready (they wait until `updatedAt` changes), or `{[issueId] = epoch}` for blocked ones (checked again after that time). |
 | `linear-todo.interval` | Poll interval in seconds; 60 when unset or below 30. |
 | `linear-todo.selftest` | `"ok"` or the last self-test failure. |
 

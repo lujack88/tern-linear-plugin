@@ -25,7 +25,7 @@ fixed Linear palette.
 - [Auto-start](#auto-start), [CI watch](#ci-watch) and
   [Cleaning up worktrees](#cleaning-up-worktrees).
 - **Labels ▾** in the selection bar for many issues at once.
-- Plans are reviewed in Plannotator (`omp --plan`), bulk Start opens one chat
+- Plans are reviewed by a subagent, escalating only risky ones to Plannotator; omp's advisor watches the build; bulk Start opens one chat
   per issue, and the ticket brief is shorter.
 
 Earlier: **0.8.0** (Start several issues, Send to chat, nested sub-issues, an
@@ -83,7 +83,9 @@ error.
 ### Views
 
 - **Kanban**: one column per State; the board scrolls sideways when the columns
-  (at least 240 px each) do not fit.
+  (240 px each by default) do not fit. The header's **W −/+** and **H −/+** resize
+  the cards: width in steps of 4 characters (20–80), height in title lines
+  (1–12). **Auto** goes back to columns that fill the board and two-line titles.
 - **List**: one group per State, headed by its name and count, with compact rows
   (priority, identifier, title, labels, estimate, assignee). `↑`/`↓` run on
   across groups. Sub-issues nest under their parent when both are in the same
@@ -96,7 +98,7 @@ error.
 Each column (Kanban) or group (List) collapses with the `▾` before its name, and
 expands with `▸`; collapsed ones keep their count, and the arrow keys skip them.
 
-The View, the Mine toggle and the collapsed columns are remembered.
+The View, the Mine toggle, the card size and the collapsed columns are remembered.
 
 ## Clicking an issue
 
@@ -327,7 +329,7 @@ untouched keeps the template's own formatting.
 | Start in omp | click **▷ Start** on a row or in the issue view; on a card, click the **▷** at its bottom-right, then **▷ New chat** |
 | Start or send to a session | click a row's **▾** (the right part of its **▷ Start** split button) or a card's **▷**: **▷ New chat**, or **Send to a session ▸** (the **Send to chat ▸** list) |
 
-Start opens a new omp chat in plan mode. Its first message is the issue:
+Start opens a new omp chat with omp's advisor on. Its first message is the issue:
 identifier, title, URL, State, priority, assignee, labels and description
 (fields the issue leaves unset are left out), then the workflow:
 
@@ -335,27 +337,37 @@ identifier, title, URL, State, priority, assignee, labels and description
   attachments, sub-issues, parent, blockers, branch name), since the
   description may be empty or stale. If the issue is Done, Canceled or blocked
   by an open issue, omp stops and asks you. The scope is the issue plus
-  anything omp judges related; it names every extra issue in the plan, and you
-  approve the scope with the plan.
-- **Hard stops**: omp asks you and waits at four points, and nowhere else:
-  plan approval; the look check, when the plan has one; before a merge that
+  anything omp judges related; it names every extra issue in the plan, and the
+  plan review approves the scope with the plan.
+- **Hard stops**: omp asks you and waits at five points, and nowhere else:
+  a plan the plan review escalates; the look check, when the plan has one; before a merge that
   changes migrations, auth, payments, RLS or security-definer SQL, touches more
   than 15 files or 500 lines, could not be run in QA, or a reviewer says needs
-  human QA (omp tells you why); and whenever the work becomes much larger or
-  riskier than planned.
+  human QA (omp tells you why); whenever the work becomes much larger or
+  riskier than planned, or the advisor raises a blocker about risk or scope; and
+  anything the repo's AGENTS.md says to ask you. A plan that adds a migration
+  also puts the team's `db` label on its issue.
 
 Then four steps:
 
 1. **Plan**: omp thinks it through, reads the relevant code and loads
-   skill://domain-modeling. It asks you at most 5 questions, only on product
+   skill://domain-modeling. It takes the issue's `## Decisions` section as
+   settled and never asks about it. It asks you at most 5 questions, only on product
    scope, hard-to-reverse choices or where no safe default exists, and lists
    its other decisions as defaults in the plan. It decides whether a look
    check (up to 3 visual
-   variants) is needed, and writes the plan to `.plans/<ID>.md` with
-   skill://show-me's diagrams inside. It submits the plan to Plannotator, whose
-   review opens in a Tern browser block beside the chat: approve it, or
-   annotate it and send it back. Nothing is implemented until you approve; then
-   it writes the domain-modeling docs.
+   variants) is needed, and writes the plan to `.plans/<ID>.md`. A generic `task` subagent (your `task`
+   model role) reviews it against the issue and AGENTS.md and answers approve,
+   revise (at most 2 rounds) or escalate. It escalates plans that change
+   migrations, auth, payments, RLS, security-definer SQL or dependencies, touch
+   more than 15 files, or rest on an unclear issue. Only an escalated plan opens
+   in Plannotator beside the chat: approve it, or annotate it and send it back.
+   Nothing is implemented before approval; then it writes the domain-modeling
+   docs.
+
+   omp's advisor (your `advisor` model role, set in `plan-mode.yml`) reviews
+   each finished run against the approved plan. Only its blockers wake a
+   finished chat. A `WATCHDOG.yml` in the repo sets what it watches for.
 2. **Build**: omp moves the issue(s) to In Progress, comments the plan, and
    works in its own git worktree from fresh `origin/main` on Linear's branch
    name. Implementation goes to task subagents (parallel for independent
@@ -378,17 +390,17 @@ Then four steps:
    checklist of only what CI and the QA table can't prove, and removes the
    worktree.
 4. **Handover**: omp reports what changed, the PR link, the QA table and any
-   reviewer findings it did not fix, then runs
-   skill://visual-pr on the PR so its output is the final message.
+   reviewer findings it did not fix, ending with one line: what still needs
+   you, or "Nothing needs you."
 
-The skills must be installed where omp finds them. Linear updates need a
+skill://domain-modeling must be installed where omp finds it. Linear updates need a
 Linear tool (e.g. the Linear MCP) in that chat. The chat opens in its own tab
 and runs in the board pane's directory, else your home.
 
 **Start** on the Tasks View's card starts the same chat, plus the picked
 model (`--model`) and thinking level (`--thinking`), in the picked folder (else
 the board pane's directory, else your home). A picked folder goes to the front
-of the recent folders (up to 8). Every other Start (a row, the menu, the bulk
+of the team's recent folders (up to 8; each team keeps its own). Every other Start (a row, the menu, the bulk
 bar) uses no picks.
 
 `✕` (or `Delete` pressed twice) cancels an issue: it moves to the team's
@@ -437,22 +449,38 @@ stays after a Status, Priority or Assignee change, as in Linear.
 
 The Board can start a chat for an issue without a click. An issue qualifies
 when it has the label `agent` (any case), sits in an unstarted State such as
-Todo, and is assigned to you. Auto-start is off by default.
+Todo, is assigned to you, and is ready. Auto-start is off by default.
 
-The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots), or
-`Auto · budget` (hover shows why). A click on the chip turns it on or off, as
+**Ready** means the description has an acceptance checklist (`- [ ]` items) and
+no open question: no "TBD", and no line outside the checklist that starts with
+Confirm, Fill in or Decide. An issue that isn't ready gets a toast saying why
+(`FIX-12 not auto-started · open question: Fill in the contact address`) and
+waits until it is edited in Linear. An issue blocked by an open issue gets a
+toast (`FIX-12 waits · blocked by FIX-10`) and is checked again every 10
+minutes. **▷ Start** checks neither.
+
+**Lanes**: a `db` label and every `area:` label (`area:waitlist`,
+`area:payments`, any case) are lanes. An issue waits while another issue in one
+of its lanes has an open chat, and two issues of one lane never start together:
+one migration at a time, one chat per area.
+
+The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots),
+`Auto · no folder` or `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
-against the slots. Each issue auto-starts at most once; **▷ Start** still works.
+against the slots, unless CI watch saw its PR merged or closed. Each issue
+auto-starts at most once; **▷ Start** still works.
 
 The budget gate reads `omp usage`, at most every 5 minutes. No new chat starts
 while Claude's 5-hour or 7-day window is at 80% or more, or when usage can't be
 read.
 
 Auto-start runs only while a Board is open, after each sync. The chat starts
-exactly as **▷ Start** does: its own tab, plan mode, so it stops at plan
-approval and at the hard stops. It runs in the project folder: the most recent
-Start folder, else a linked chat's folder, else the board's folder.
+exactly as **▷ Start** does: its own tab, plan review and advisor, so it stops
+only at an escalated plan and the hard stops. It runs in the team's project
+folder: its most recent Start folder, else the folder of a chat linked to one of
+its issues. With neither, it starts nothing and the chip reads `Auto · no folder`:
+Start one issue from a Tasks View card with its Project picked.
 
 ## CI watch
 
@@ -465,9 +493,13 @@ minutes. While the chat is **Working** or **Needs you** it stays out.
   names and the `gh run view <id> --log-failed` command, without switching to
   it. Once per failing commit, at most 2 rounds per issue; then the issue shows
   **Blocked · CI red after 2 rounds**.
+- Only checks a person must pass failed (`platform-guard`, or a run GitHub
+  holds for approval): the issue shows **Blocked · needs you: platform-guard on
+  #129** at once, and the chat gets no message.
 - Failing checks, chat closed: **Blocked · chat closed with red CI**.
 - Passing checks, or the PR merged or closed, clear it. A manual Start clears it
-  too.
+  too. A chat whose PR is merged or closed stops counting against the
+  auto-start slots.
 
 The Board never restarts a chat.
 
