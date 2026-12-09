@@ -9,15 +9,10 @@ Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest firs
 - Plans are no longer approved by you: a reviewer subagent approves them, and
   nothing opens in Plannotator. The chat asks you only when the issue is too
   unclear to plan.
-- The repository's `approval` check is the one stop for risky changes
-  (migrations, dependencies, platform files, sensitive paths, large PRs). The
-  chat hands over with `Needs you: comment /approve <code> on <PR>`, and
-  continues by itself once you approve.
-
-### Added
-
-- CI watch wakes the chat when `approval` turns green: it applies the plan's
-  production migration, if any, merges and finishes the handover.
+- For risky changes (migrations, dependencies, platform files, sensitive paths,
+  rule files, large PRs) the chat stops before the merge and hands over with
+  `Needs you: merge <PR>`; you merge it yourself. A production migration is
+  applied when you reply `apply` in the chat.
 
 ## 0.13.1 — 2026-12-09
 

@@ -11,9 +11,9 @@ step with Linear while that pane exists.
 ## What's new
 
 **0.14.0** (2026-12-09): plans no longer wait for you; a reviewer subagent
-approves them. The repository's `approval` check is the one stop for risky
-changes, and the chat carries on by itself once you approve. See
-[Approving a risky change](#renaming-canceling-starting).
+approves them. For risky changes (migrations, dependencies, platform files,
+sensitive paths, large PRs) the chat stops before the merge and you merge the
+PR yourself. See [Merging a risky change](#renaming-canceling-starting).
 
 **0.13.0** (2026-12-09): Kanban cards and List rows show the state of the
 issue's chat, the header's status chips count and filter them, and the chat
@@ -385,9 +385,9 @@ identifier, title, URL, State, priority, assignee, labels and description
   plan review approves the scope with the plan.
 - **Hard stops**: omp asks you and waits at six points, and nowhere else:
   the plan review finds the issue too unclear to plan; the look check, when
-  the plan has one; the repository's `approval` check is red after every other
-  check is green (omp hands over and stops; it never tries to pass or edit
-  that check); omp could not run the change in QA, or a reviewer says it needs
+  the plan has one; the PR touches something the repo's AGENTS.md says you
+  merge yourself (omp hands over and stops; it never runs `gh pr merge` on it);
+  omp could not run the change in QA, or a reviewer says it needs
   human QA (omp tells you why); the work becomes much larger or riskier than
   planned; and anything the repo's AGENTS.md says to ask you. A plan that adds
   a migration also puts the team's `db` label on its issue.
@@ -404,10 +404,10 @@ Then four steps:
    model role) reviews it against the issue and AGENTS.md and answers approve,
    revise (at most 2 rounds, then omp goes on and notes the open points in the
    PR) or ask (the issue is too unclear). It also lists, one line each, what
-   the `approval` check will stop for: a migration with its SQL, a dependency,
-   a platform file, a sensitive path, more than 15 files. A migration is
-   applied to the team's test database for QA, and to production only once
-   `approval` is green, right before the merge. Nothing is implemented before
+   you will merge yourself: a migration with its SQL, a dependency, a platform
+   file, a sensitive path, more than 15 files. A migration is applied to the
+   team's test database for QA, and to production only when you reply `apply`
+   in the chat, before you merge. Nothing is implemented before
    the review approves; then omp writes the domain-modeling docs.
 2. **Build**: omp moves the issue(s) to In Progress, comments the plan, and
    works in its own git worktree from fresh `origin/main` on Linear's branch
@@ -416,7 +416,7 @@ Then four steps:
    each generic task subagent plans on your `task` model role and hands off
    to your `smol` role at its first edit (skipped when both are the same
    model). omp opens a PR titled `ID: title` with Summary, `Fixes ID`, Needs
-   approval (the plan review's list, when it has one), Risk,
+   your merge (the plan review's list, when it has one), Risk,
    How to revert, Review and Testing; with a look check it opens a draft, shows you the Vercel preview
    variants and iterates on your preview comments.
 3. **Ship**: omp comments the PR link and moves the issue(s) to In Review.
@@ -433,24 +433,23 @@ Then four steps:
    acceptance criteria into a QA
    checklist and hands it to a `sonic` subagent, which returns only a
    pass/fail table (re-run for failed rows after fixes) that goes in the PR.
-   omp merges once every check, `approval` included, passes, unless a hard stop applies. After the merge
+   omp merges once the checks pass, unless a hard stop applies. After the merge
    it hands the issue(s) to the QA owner named in AGENTS.md, if any, with a
    checklist of only what CI and the QA table can't prove, and removes the
    worktree.
 4. **Handover**: omp reports what changed, the PR link, the QA table and any
    reviewer findings it did not fix, ending with one line: what still needs
-   you, or "Nothing needs you." Stopped for approval, that line reads
-   `Needs you: comment /approve <code> on <PR url> (<reason>)`.
+   you, or "Nothing needs you." Stopped for your merge, that line reads
+   `Needs you: merge <PR url> (<reason>)`.
 
-**Approving a risky change**: the repository's required `approval` check passes at once when a PR touches
-nothing sensitive. It stays red when the PR adds a
-migration, a dependency or a platform file, touches a sensitive path or a rule
-file (AGENTS.md, REVIEW.md, `.agents/`, `.github/`), or is larger than 15 files
-or 500 changed lines; its summary lists why. To approve, comment
-`/approve <code>` on the PR, with the 6-digit code from your authenticator app.
-The approval holds for the PR's gated content: merging main into the branch
-keeps it, changing the gated content needs a new one. [CI watch](#ci-watch)
-then wakes the chat, which merges and finishes the handover.
+**Merging a risky change**: when the diff adds a migration, a dependency or a
+platform file, touches a sensitive path or a rule file (AGENTS.md, REVIEW.md,
+`.agents/`, `.github/`), or is larger than 15 files or 500 changed lines, omp
+stops once the checks are green and hands over with the PR link. You merge it.
+For a migration, reply `apply` in the chat first, so the schema is in place
+when the code deploys. The list lives in the repo's AGENTS.md, which omp
+follows; nothing in GitHub prevents omp from merging, since it runs with your
+login.
 
 skill://domain-modeling must be installed where omp finds it. Linear updates need a
 Linear tool (e.g. the Linear MCP) in that chat. The chat runs in the board
@@ -563,11 +562,9 @@ issue's Linear branch) at most every 2 minutes. While the chat is **Working** or
   names and the `gh run view <id> --log-failed` command, without switching to
   it. Once per failing commit, at most 2 rounds per issue; then the issue shows
   **Blocked · CI red after 2 rounds**.
-- Only checks a person must pass failed (`platform-guard`, `approval`, or a run GitHub
-  holds for approval): the issue shows **Blocked · needs you: approval on
-  #129** at once, and the chat gets no message. Once they pass, the chat gets
-  one message as soon as its turn has ended: apply the plan's production
-  migration if it has one, merge, and finish the handover.
+- Only checks a person must pass failed (`platform-guard`, or a run GitHub
+  holds for approval): the issue shows **Blocked · needs you: platform-guard on
+  #129** at once, and the chat gets no message.
 - Failing checks, chat closed: **Blocked · chat closed with red CI**.
 - Passing checks, or the PR merged or closed, clear it. A manual Start clears it
   too. A chat whose PR is merged or closed stops counting against the
