@@ -570,40 +570,41 @@ local function brief(entries: { StartEntry }): string
 
 ## Hard stops: ask me and wait. Nothing else needs my input.
 
-1. Plan escalation: the plan reviewer says escalate (see 1. Plan).
+1. The plan reviewer answers ASK (see 1. Plan).
 2. The look check, if the plan has one.
-3. Before merge, if the diff touches a path AGENTS.md lists as sensitive (without such a list: auth, payments, RLS or security-definer SQL), or a migration differs from the one I approved in the plan; >15 files or >500 lines; you could not QA the changed behavior; or a reviewer asks for human QA. Say why.
-4. Whenever the work grows much larger or riskier than planned.
-5. Anything the repo's AGENTS.md says to ask me (such as a dependency, platform file or migration the approved plan didn't name, a big feature's preview, or the first real email, SMS or payment).
+3. The repo's `approval` check is red after every other check is green: hand over (see 4. Handover) and stop. Never try to satisfy, bypass or edit it.
+4. You could not QA the changed behavior, or a reviewer asks for human QA. Say why.
+5. Whenever the work grows much larger or riskier than planned.
+6. Anything the repo's AGENTS.md says to ask me (such as a big feature's preview, or the first real email, SMS or payment).
 
 ## 1. Plan
 
 - Read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
 - The issue's `## Decisions` section, if it has one, is settled: plan on it and never ask about it again. Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
 - Look check: yes when the deliverable is mainly how a page looks or feels. Then ask no taste questions; plan up to 3 variants.
-- {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet. If it adds a migration, put its SQL in the plan: approving the plan approves writing and applying it. If the team has a `db` label, add it to the issue(s) now, so no other migration starts beside this one.
-- Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ESCALATE (one-line reason). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It must ESCALATE when the plan changes migrations, auth, payments, RLS, security-definer SQL, dependencies or platform files (build, hosting, CI or lint config), touches >15 files, or the issue is too ambiguous to plan safely.
-- APPROVE: continue to Build. REVISE: fix the plan and review again, at most 2 rounds; still not approved, escalate. ESCALATE: open the plan with the `plannotator` tool (action annotate), say why in one line, and end your turn: my decision comes back as a message; revise and reopen until I approve. Either way, after approval write the domain-modeling docs (ADRs, glossary).
+- {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet. If it adds a migration, put its SQL in the plan and the PR body: my `/approve` on the PR approves it. Apply it to the team's test database for QA, and to production only once the `approval` check is green, right before the merge. If the team has a `db` label, add it to the issue(s) now, so no other migration starts beside this one.
+- Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ASK (one-line reason: the issue is too ambiguous to plan safely). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It also lists, one line each, what the `approval` check will stop for: a migration (with its SQL), a dependency, a platform file (build, hosting, CI or lint config), a sensitive path, more than 15 files.
+- APPROVE: continue to Build. REVISE: fix the plan and review again, at most 2 rounds, then continue anyway and note the open points in the PR. ASK: stop 1. After approval write the domain-modeling docs (ADRs, glossary).
 
 ## 2. Build
 
-- Move the issue(s) to In Progress; comment the approved plan (≤20 lines).
+- Move the issue(s) to In Progress; comment the plan (≤20 lines).
 - Work only in a worktree, never the main checkout: `git fetch origin`, `git worktree add ../<repo>.<branch> -b {branch} origin/main` (`/` → `-` in the folder; reuse it if present). Follow its AGENTS.md (it may be newer): setup, commands, QA accounts, previews.
 - Implement through task subagents, in parallel where slices are independent: give each a precise slice and acceptance checks, and verify every result yourself. Keep edits in this chat to small fixes.
 - Commit no scratch files (backups, screenshots, notes, .omp/).
-- PR: title `{prTitle}`; body `## Summary`, `{fixes}`, `## Risk` (what could break, and which sensitive areas it touches), `## How to revert` (revert the merge commit; say if a migration has to be undone by hand), `## Review`, `## Testing`. Look check: open a draft once the visible part works, open its Vercel preview in my default browser (not your browser tool) and ask me with the pages, states and variant links (`?v=a`, `?v=b`, `?v=c`). Fix my Vercel comments (see AGENTS.md) on this PR, resolve each thread, ask again. After I pick, delete the other variants and mark it ready.
+- PR: title `{prTitle}`; body `## Summary`, `{fixes}`, `## Needs approval` (only when the plan review listed gated items; its lines), `## Risk` (what could break, and which sensitive areas it touches), `## How to revert` (revert the merge commit; say if a migration has to be undone by hand), `## Review`, `## Testing`. Look check: open a draft once the visible part works, open its Vercel preview in my default browser (not your browser tool) and ask me with the pages, states and variant links (`?v=a`, `?v=b`, `?v=c`). Fix my Vercel comments (see AGENTS.md) on this PR, resolve each thread, ask again. After I pick, delete the other variants and mark it ready.
 
 ## 3. Ship
 
 - Comment the PR link on the issue(s); move them to In Review (list_issue_statuses if it is named differently).
-- Review sized by risk. A diff that only touches docs, text in existing strings or tests gets no reviewer and no QA subagent: `ci` and `e2e` are enough, and `## Review` says so. Otherwise give each reviewer only the PR diff (`gh pr diff`), the plan and the repo's REVIEW.md if it has one, and have it read just the files the diff touches. Small diff (≤5 files, ≤200 lines): one `reviewer`; otherwise two in parallel (correctness; edge cases and UX). Add one `security-reviewer` when the diff touches a migration or a path AGENTS.md lists as sensitive (without such a list: auth, data access, RLS or SQL). Every reviewer also flags, with evidence: deviations from the approved plan or scope creep; bugs in what was built or claimed done; AGENTS.md violations; QA rows without evidence. Verify each finding and fix the real ones. List every finding in the PR's `## Review`: fixed, or dismissed with a one-line reason. One round; re-review only to confirm fixes of blocking findings.
+- Review sized by risk. A diff that only touches docs, text in existing strings or tests gets no reviewer and no QA subagent: `ci` and `e2e` are enough, and `## Review` says so. Otherwise give each reviewer only the PR diff (`gh pr diff`), the plan and the repo's REVIEW.md if it has one, and have it read just the files the diff touches. Small diff (≤5 files, ≤200 lines): one `reviewer`; otherwise two in parallel (correctness; edge cases and UX). Add one `security-reviewer` when the diff touches a migration or a path AGENTS.md lists as sensitive (without such a list: auth, data access, RLS or SQL). Every reviewer also flags, with evidence: deviations from the plan or scope creep; bugs in what was built or claimed done; AGENTS.md violations; QA rows without evidence. Verify each finding and fix the real ones. List every finding in the PR's `## Review`: fixed, or dismissed with a one-line reason. One round; re-review only to confirm fixes of blocking findings.
 - Delegate QA: turn the acceptance criteria into a numbered checklist (step, expected result) and give it, with the worktree path, port and QA accounts, to one `sonic` subagent. It returns only a table: # | step | expected | PASS/FAIL | one-line evidence. Don't run QA commands or read their output yourself. After fixes, send back only the failed rows. Put the final table in the PR's `## Testing`.
-- Merge (merge commit) once `gh pr checks --watch` is green, unless stop 3 applies.
+- Merge (merge commit) once every check, including `approval`, is green (`gh pr checks --watch`), unless stop 4 applies. A red `approval` is stop 3.
 - After merge: if AGENTS.md names a QA owner, post its human-QA comment on the issue(s), checking only what CI and your QA table can't prove (looks, copy, feel, judgement calls); @-mention and assign them, leave the issue(s) In Review and keep your QA accounts. Then remove the worktree once it is clean.
 
 ## 4. Handover
 
-Report what changed, the PR link, the QA table and unfixed findings. End your final message with one line: what still needs me, or "Nothing needs you."]==], "{(%w+)}", subs))
+Report what changed, the PR link, the QA table and unfixed findings. End your final message with one line: what still needs me, or "Nothing needs you." Stopped for approval: that line is exactly `Needs you: comment /approve <code> on <PR url> (<one-line reason from the check>)`.]==], "{(%w+)}", subs))
 end
 
 -- URL, State, Priority, Assignee and Labels of `issue`, one "- " line each; unset ones are left out.
@@ -1093,8 +1094,8 @@ function M.safeArg(s: any): boolean
 	return type(s) == "string" and #s >= 1 and #s <= 200 and string.find(s, "^[%w%._/:%-]+$") ~= nil
 end
 
--- No advisor and no plan mode: a reviewer subagent approves the plan (see the brief), only an escalated plan
--- opens in Plannotator for you, and the pre-merge reviewers do what the advisor used to.
+-- No advisor and no plan mode: a reviewer subagent approves the plan (see the brief), the repo's `approval`
+-- check stops risky PRs for you, and the pre-merge reviewers do what the advisor used to.
 function M.startCommand(dir: string, model: string?, thinking: string?): string
 	local cmd = 'omp --config "' .. dir .. '/plan-mode.yml"'
 	if M.safeArg(model) then
@@ -1280,9 +1281,9 @@ end
 
 export type Pr = { number: number, url: string, state: string, sha: string, ci: string, failed: { string }, gated: { string }, runId: string? }
 
--- Checks only a person can turn green (an approval, not a code fix). A run GitHub holds for
--- approval (ACTION_REQUIRED) counts too.
-M.HUMAN_CHECKS = { ["platform-guard"] = true }
+-- Checks only a person can turn green (an approval, not a code fix): `approval` is the repo's gate on
+-- risky PRs, green once I comment `/approve <code>`. A run GitHub holds for approval (ACTION_REQUIRED) counts too.
+M.HUMAN_CHECKS = { ["platform-guard"] = true, approval = true }
 
 local RED_RUN = { FAILURE = true, TIMED_OUT = true, CANCELLED = true, ACTION_REQUIRED = true, STARTUP_FAILURE = true }
 
@@ -1337,10 +1338,18 @@ export type CiEntry = { rounds: number, sha: string?, gate: string?, blocked: st
 export type CiStep = { action: string, entry: CiEntry?, reason: string? }
 
 -- What the CI watch does with one linked Issue's PR; `entry` is the record to store (nil deletes it).
--- Failed human checks block the Issue at once and never go to the chat.
+-- Failed human checks block the Issue at once and never go to the chat; once they turn green, an idle
+-- chat is told to finish ("approved").
 function M.ciStep(entry: CiEntry?, pr: Pr?, agentState: string?, maxRounds: number): CiStep
 	if pr == nil then
 		return { action = "none", entry = entry }
+	elseif pr.state == "OPEN" and pr.ci == "green" and entry and entry.gate then
+		if agentState == "idle" then
+			return { action = "approved", entry = nil }
+		elseif agentState == "working" or agentState == "waiting_input" then
+			return { action = "none", entry = entry }
+		end
+		return { action = "clear", entry = nil }
 	elseif pr.state == "MERGED" or pr.state == "CLOSED" or pr.ci == "green" then
 		return { action = if entry ~= nil then "clear" else "none", entry = nil }
 	elseif agentState == "working" or agentState == "waiting_input" then
@@ -1373,6 +1382,12 @@ function M.ciPrompt(identifier: string, pr: Pr, round: number, maxRounds: number
 	return "PR #" .. pr.number .. " for " .. identifier .. " has failing checks" .. checks
 		.. " (round " .. round .. " of " .. maxRounds .. ").\n\n"
 		.. "Run `" .. how .. "` to see why, fix it in the same worktree, push, and wait for the checks. The hard stops still apply."
+end
+
+-- The message sent to an idle chat once the human checks on its PR turned green.
+function M.approvedPrompt(identifier: string, pr: Pr): string
+	return "PR #" .. pr.number .. " for " .. identifier .. " is approved: every check, including `approval`, is green.\n\n"
+		.. "If the plan has a production migration, apply it now. Then merge (merge commit) once `gh pr checks` is green, and finish the handover."
 end
 
 function M.blockedLine(reason: string): string

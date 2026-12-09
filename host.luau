@@ -1344,6 +1344,22 @@ ciTick = function(state: State)
 					})
 					state.sending = true
 					state.cx:render()
+				elseif step.action == "approved" then
+					local pane = agent and agent.pane
+					if not agent or agent.state == "exited" or not pane or state.sending or not pr or not state.ci[id] then
+						state.ciAt[id] = 0
+						return
+					end
+					setCi(state, id, nil)
+					kvSet("linear-todo.send", {
+						pane = pane,
+						label = issue.identifier,
+						prompt = Model.approvedPrompt(issue.identifier, pr),
+						ids = { id },
+						quiet = true,
+					})
+					state.sending = true
+					state.cx:render()
 				elseif step.action == "block" then
 					setCi(state, id, entry)
 					state.cx:toast("info", issue.identifier .. " is blocked", step.reason)

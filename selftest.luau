@@ -299,8 +299,11 @@ local cases: { { name: string, fn: () -> () } } = {
 				end
 				check(find(p, "skill://domain-modeling") ~= nil, i .. ": skill://domain-modeling")
 				check(find(p, "ultrathink") == nil, i .. ": no ultrathink (it lifts a chat on auto thinking to max)")
-				local tail = 'or "Nothing needs you."'
-				check(string.sub(p, -#tail) == tail, i .. ": ends with what still needs me")
+				check(find(p, 'or "Nothing needs you."') ~= nil, i .. ": names what still needs me")
+				local tail = "`Needs you: comment /approve <code> on <PR url> (<one-line reason from the check>)`."
+				check(string.sub(p, -#tail) == tail, i .. ": ends with the approval handover line")
+				check(string.find(string.lower(p), "plannotator", 1, true) == nil, i .. ": no plannotator")
+				check(find(p, "/approve") ~= nil and find(p, "Needs you:") ~= nil, i .. ": /approve and Needs you:")
 				if multi then
 					for _, want in { "Write ONE plan covering all of them.", "Fixes ENG-4", "Fixes ENG-11" } do
 						check(find(p, want) ~= nil, i .. ": " .. want)
@@ -874,6 +877,10 @@ local cases: { { name: string, fn: () -> () } } = {
 			local both = rollup(guard .. ',{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/9/job/1"}')
 			check(both.ci == "red" and table.concat(both.failed, ",") == "e2e" and both.gated[1] == "platform-guard" and both.runId == "9", "code failure wins, runId from it")
 			check(rollup('{"__typename":"CheckRun","name":"deploy","status":"COMPLETED","conclusion":"ACTION_REQUIRED"}').ci == "gated", "ACTION_REQUIRED waits for a person")
+			local approval = '{"__typename":"CheckRun","name":"approval","status":"COMPLETED","conclusion":"%s"}'
+			local held = rollup(ok .. "," .. string.format(approval, "ACTION_REQUIRED"))
+			check(held.ci == "gated" and #held.failed == 0 and table.concat(held.gated, ",") == "approval", "approval check waits for me")
+			check(rollup(ok .. "," .. string.format(approval, "SUCCESS")).ci == "green", "approval check green")
 			check((Model.prStatus('{"number":2,"state":"MERGED"}') :: Model.Pr).ci == "none", "missing rollup")
 			check(Model.prStatus("no pull requests found") == nil and Model.prStatus(nil) == nil and Model.prStatus('{"url":"x"}') == nil, "not a PR")
 		end,
@@ -917,6 +924,11 @@ local cases: { { name: string, fn: () -> () } } = {
 			local red: Model.Pr = { number = 129, url = "u", state = "OPEN", sha = "g1", ci = "red", failed = { "e2e" }, gated = { "platform-guard" }, runId = nil }
 			s = Model.ciStep(ent, red, "idle", 2)
 			check(s.action == "send" and (s.entry :: Model.CiEntry).rounds == 2 and (s.entry :: Model.CiEntry).sha == "g1", "a code failure on that commit still goes to the chat")
+			local gate: Model.CiEntry = { rounds = 0, gate = "g1", blocked = "needs you: approval on #129" }
+			local okPr: Model.Pr = { number = 129, url = "u", state = "OPEN", sha = "g1", ci = "green", failed = {}, gated = {}, runId = nil }
+			check(is(Model.ciStep(gate, okPr, "idle", 2), "approved", nil), "approved: idle chat is told")
+			check(is(Model.ciStep(gate, okPr, "working", 2), "none", gate) and is(Model.ciStep(gate, okPr, "waiting_input", 2), "none", gate), "approved: busy chat waits")
+			check(is(Model.ciStep(gate, okPr, "exited", 2), "clear", nil) and is(Model.ciStep(gate, okPr, nil, 2), "clear", nil), "approved: no chat, cleared")
 		end,
 	},
 	{
@@ -929,6 +941,8 @@ local cases: { { name: string, fn: () -> () } } = {
 			pr.runId = nil
 			local p = Model.ciPrompt("FIX-12", pr, 2, 2)
 			check(string.find(p, "(round 2 of 2).\n\nRun `gh pr checks 103` to see why, fix it", 1, true) ~= nil, "without runId:\n" .. p)
+			local ap = Model.approvedPrompt("FIX-12", pr)
+			check(string.find(ap, "PR #103", 1, true) ~= nil and string.find(ap, "FIX-12", 1, true) ~= nil, "approvedPrompt:\n" .. ap)
 			check(Model.blockedLine("CI red after 2 rounds") == "Blocked · CI red after 2 rounds", "blockedLine")
 		end,
 	},
