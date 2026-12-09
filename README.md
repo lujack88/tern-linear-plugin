@@ -258,7 +258,8 @@ The other board keys (`x`, `m`, `c`, `Alt+C`, `Space`, `Delete` twice,
 - **Hand it to an agent**:
   - **Model ▾**: omp's models (from `omp models --json`, loaded once per board).
   - **Thinking**: each click cycles Default → off → auto → the model's levels →
-    Default.
+    Default. Default is `xhigh` (set in `plan-mode.yml`); a pick applies to the
+    chat, not its subagents.
   - **Project ▾**: recent folders, the board's folder, or type a full path and
     pick **Use <path>**.
   - **Send to chat ▸**: the **Send to chat ▸** list.
@@ -390,7 +391,7 @@ identifier, title, URL, State, priority, assignee, labels and description
 
 Then four steps:
 
-1. **Plan**: omp thinks it through, reads the relevant code and loads
+1. **Plan**: omp reads the relevant code and loads
    skill://domain-modeling. It takes the issue's `## Decisions` section as
    settled and never asks about it. It asks you at most 5 questions, only on product
    scope, hard-to-reverse choices or where no safe default exists, and lists
@@ -419,8 +420,9 @@ Then four steps:
    Otherwise reviewers see only the diff, the plan and the repo's `REVIEW.md`: one
    reviewer for a small diff (5 files, 200 lines or fewer), two otherwise, plus
    a security reviewer for a migration or a path AGENTS.md lists as sensitive
-   (generic reviewers run on Sonnet 5.5, the security reviewer on Opus 5.5, set
-   in `plan-mode.yml`); one round. Every reviewer also checks the work against
+   (generic reviewers run on Sonnet 5.5, the security reviewer on Opus 5.5,
+   both on `auto` thinking, set in `plan-mode.yml`); one round. Every reviewer
+   also checks the work against
    the approved plan, AGENTS.md and the QA evidence, and every finding goes in
    the PR's Review section, fixed or dismissed with a reason. omp turns the
    acceptance criteria into a QA
@@ -442,8 +444,12 @@ name, its first word, its URL key or the team key), created when missing, and
 you are taken to it. If the chat cannot be moved there, it stays where it opened
 and a toast says so.
 
+The chat thinks at `xhigh` (`defaultThinkingLevel` in `plan-mode.yml`), not at
+your global omp thinking level; its task, sonic, scout and reviewer subagents
+stay on `auto`.
+
 **Start** on the Tasks View's card starts the same chat, plus the picked
-model (`--model`) and thinking level (`--thinking`), in the picked folder (else
+model (`--model`) and thinking level (`--thinking`, in place of `xhigh`), in the picked folder (else
 the board pane's directory, else your home). A picked folder goes to the front
 of the team's recent folders (up to 8; each team keeps its own). Every other Start (a row, the menu, the bulk
 bar) uses no picks.

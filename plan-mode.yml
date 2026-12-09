@@ -1,11 +1,18 @@
 # omp --config overlay for chats started from the board; applies to that chat only.
 # The chat starts with `omp --config` (see Model.startCommand): no plan mode and no advisor. A generic `task`
 # subagent (task role) reviews the plan; risk-sized reviewers check the PR before merge.
+# A fixed level instead of your global `auto`: under `auto` the brief's old "ultrathink" ran each chat's whole
+# first run (plan, build, QA, PR) at max, about $1.55 of reasoning per ticket with no measured gain; xhigh uses
+# about 55% of max's tokens. A fixed level also stops "ultrathink" raising effort. A card's Thinking pick
+# (`--thinking`) still wins for the chat; subagents never take it. Tested: task, sonic and scout stay on `auto`,
+# but the reviewers set no level of their own and would inherit xhigh, so they are pinned below.
+defaultThinkingLevel: xhigh
 task:
   # Generic prewalk: each `task` subagent plans on its @task model, then hands off to @smol
   # at its first edit/write. Read-only agents never hand off.
   prewalk: true
   # Risk-sized review (see the brief): generic reviewers are cheap, the security reviewer is not.
+  # `:auto` keeps them on per-turn auto effort, as before this overlay set xhigh.
   agentModelOverrides:
-    reviewer: anthropic/claude-sonnet-5-5
-    security-reviewer: anthropic/claude-opus-5-5
+    reviewer: anthropic/claude-sonnet-5-5:auto
+    security-reviewer: anthropic/claude-opus-5-5:auto

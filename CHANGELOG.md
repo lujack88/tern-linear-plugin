@@ -2,6 +2,18 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.13.1 — 2026-12-09
+
+### Changed
+
+- Board chats think at `xhigh` instead of `max`. Under omp's `auto` thinking,
+  the brief's "ultrathink" ran each chat's whole first run, from plan to PR, at
+  `max`. The brief no longer says it, and `plan-mode.yml` sets
+  `defaultThinkingLevel: xhigh` for board chats only. A card's **Thinking**
+  pick still wins for the chat.
+- Reviewers stay on `auto` thinking, as before: `plan-mode.yml` pins them with
+  `:auto`, since they would otherwise inherit `xhigh`.
+
 ## 0.13.0 — 2026-12-09
 
 ### Added

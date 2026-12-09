@@ -35,9 +35,11 @@ in the item's `cwd`, else the board pane's cwd, else `~`. The command is
 `Model.startCommand`: `omp --config <plugin dir>/plan-mode.yml`. There is no plan
 mode and no advisor: a `task` subagent reviews the plan, only an escalated plan
 opens in Plannotator, and risk-sized reviewers check the PR before merge. The
-overlay sets `task.prewalk` and the reviewer models (`task.agentModelOverrides`)
-for this chat only; plus
-`--model <model>` and `--thinking <level>` when the item has them. A value that is
+overlay sets `defaultThinkingLevel: xhigh`, `task.prewalk` and the reviewer
+models (`task.agentModelOverrides`, each `provider/model:auto`: reviewers set no
+level of their own and would inherit xhigh) for this chat only; plus
+`--model <model>` and `--thinking <level>` when the item has them (`--thinking`
+outranks the overlay's level for the chat; subagents never take it). A value that is
 not safe on a command line is left out. Only the Tasks View card sets `model`,
 `thinking` and `cwd` (its Model, Thinking and Project pills); a picked folder goes
 to the front of kv `linear-todo.folders.<teamId>`. A failed description fetch still starts
