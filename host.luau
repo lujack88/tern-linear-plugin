@@ -32,9 +32,24 @@ type Menu = { id: string, ids: { string }, cursor: number, armed: boolean, choic
 -- A "Send to chat" target from the window half: an agent's pane id or "carly", its title (as the
 -- tab list names it), a muted meta line, its Tern icon name and agent state.
 type Chat = { pane: any, label: string, meta: string?, icon: string?, state: string? }
--- An omp chat linked to an issue (from the window half): its pane, agent state, and since when (epoch
--- seconds) it has been in that state.
-type Agent = { pane: number, state: string, since: number, cwd: string? }
+-- An Issue's chat (from the window half, the one Model.chatPick shows): its pane (nil once closed),
+-- agent state, since when (epoch seconds) it has been in that state, and the window's flags. A closed
+-- chat carries `ended`, and `resume` / `key` when its session can be opened again; `also`: the kinds
+-- of the Issue's other open chats.
+type Agent = {
+	pane: number?,
+	state: string,
+	since: number,
+	cwd: string?,
+	unseen: boolean?,
+	failed: boolean?,
+	adopted: boolean?,
+	error: string?,
+	ended: number?,
+	resume: boolean?,
+	key: string?,
+	also: { string },
+}
 type State = {
 	cx: BlockCx,
 	-- Bumped when the team changes or the key is withdrawn: callbacks of an older gen are dropped.
@@ -107,12 +122,17 @@ type State = {
 	groupsOpen: { backlog: boolean, done: boolean },
 	models: { any }?,
 	modelsLoading: boolean,
-	-- A chat pane to focus was put in kv `linear-todo.focus`: the title asks the window half (Model.FOCUS_TITLE).
+	-- A chat to open was put in kv `linear-todo.focus` ({pane} to focus, {resume} to reopen a closed
+	-- one): the title asks the window half (Model.FOCUS_TITLE).
 	focusing: boolean,
 	-- The worktree clean-up, drawn in place of the board while open.
 	cleanup: Cleanup.Cleanup?,
-	-- The window half reported the linked chats at least once (slots are unknown before).
+	-- The window half reported the linked chats at least once (slots are unknown before), and when it
+	-- last did (epoch seconds; older than Model.AGENTS_TTL, the board forgets them).
 	agentsSeen: boolean,
+	agentsAt: number?,
+	-- The header's chat filter: only Issues whose chat is of this kind (not saved).
+	chatFilter: string?,
 	-- The last budget check (`omp usage`), and whether one runs now.
 	budget: { at: number, blocked: boolean, reason: string? }?,
 	budgetLoading: boolean,
@@ -230,9 +250,90 @@ local function resetBoard(state: State)
 	state.picked, state.pickAnchor, state.bulk, state.menu = {}, nil, nil, nil
 end
 
-local function columnsOf(state: State): { Column }
+-- An Issue's chat kind: "blocked" while the CI watch holds it, else its chat's; nil without either.
+local function chatKind(state: State, id: string): string?
+	local ci = state.ci[id]
+	if ci and ci.blocked then
+		return "blocked"
+	end
+	local a = state.agents[id]
+	return if a then Model.agentKind(a.state, a.unseen, a.failed) or "stopped" else nil
+end
+
+-- Issue id → chat kind, for this board's Issues that have one.
+local function chatKinds(state: State): { [string]: string }
+	local out: { [string]: string } = {}
+	for _, issue in state.issues do
+		local k = chatKind(state, issue.id)
+		if k then
+			out[issue.id] = k
+		end
+	end
+	return out
+end
+
+-- How every view shows Issue `id`'s chat: its kind, the line (`+n` for its other open chats), the
+-- tooltip, and whether a click opens it (focuses its pane, or resumes its closed session).
+type ChatView = { kind: string, text: string, tip: string, open: boolean }
+local function chatOf(state: State, id: string): ChatView?
+	local ci, a = state.ci[id], state.agents[id]
+	local blocked = ci and ci.blocked
+	local open = a ~= nil and (a.pane ~= nil or (a.resume == true and a.key ~= nil))
+	local kind: string, text: string, tip: string
+	if blocked then
+		kind, text, tip = "blocked", Model.blockedLine(blocked), blocked
+	elseif a then
+		local now = nowSec()
+		kind = Model.agentKind(a.state, a.unseen, a.failed) or "stopped"
+		text = Model.agentLine(kind, now - a.since, a.resume) or ""
+		if a.error then
+			tip = "Prompt not delivered: " .. a.error
+		elseif a.ended then
+			local ok, iso = pcall(os.date, "!%Y-%m-%dT%H:%M:%SZ", a.ended)
+			local age = if ok then Model.ago(iso, now) else ""
+			tip = "Chat closed" .. (if age ~= "" then " " .. age else "") .. (if open then ", click to resume" else "")
+		else
+			tip = "Open the chat"
+		end
+	else
+		return nil
+	end
+	if a and #a.also > 0 then
+		local labels: { string } = {}
+		for _, k in a.also do
+			table.insert(labels, Model.chatLabel(k) or k)
+		end
+		text ..= " +" .. #a.also
+		tip ..= " · Also: " .. table.concat(labels, ", ")
+	end
+	return { kind = kind, text = text, tip = tip, open = open }
+end
+
+-- What the issue view and the card offer for Issue `id`'s chat: "open" (a live pane), "resume" (a
+-- closed chat whose session can be opened again) or nil.
+local function chatState(state: State, id: string): string?
+	local a = state.agents[id]
+	if a and a.pane and a.state ~= "exited" then
+		return "open"
+	end
+	return if a and not a.pane and a.resume and a.key then "resume" else nil
+end
+
+-- The board's columns after Mine and, unless `all`, the header's chat filter.
+local function columnsOf(state: State, all: boolean?): { Column }
 	local s = if state.mine then setupOf() else nil
-	return Model.columns(state.issues, state.states, state.overlay, { mine = s and s.viewerId })
+	local f = state.chatFilter
+	local only: { [string]: boolean }? = nil
+	if f and not all then
+		local ids: { [string]: boolean } = {}
+		for id, k in chatKinds(state) do
+			if k == f then
+				ids[id] = true
+			end
+		end
+		only = ids
+	end
+	return Model.columns(state.issues, state.states, state.overlay, { mine = s and s.viewerId, only = only })
 end
 
 -- The State an issue is shown in, overlay included.
@@ -317,15 +418,27 @@ local function autoFolder(state: State): string?
 	return nil
 end
 
--- Issue id → its linked chat's agent state, leaving out chats whose PR is merged or closed.
+-- Issue id → its linked chat's agent state, leaving out chats whose work is over: the Issue is done
+-- (its chat may still be tidying up), or its PR is merged or closed.
 local function linkedStates(state: State): { [string]: string }
 	local out: { [string]: string } = {}
 	for id, a in state.agents do
-		if not state.prDone[id] then
+		local issue = find(state, id)
+		local stateId = if issue then Model.effective(issue, state.overlay) else nil
+		local st = if stateId then Model.stateById(state.states, stateId) else nil
+		if not state.prDone[id] and not (st and st.type == "completed") then
 			out[id] = a.state
 		end
 	end
 	return out
+end
+
+-- Forgets the chats when the window half has not reported them for Model.AGENTS_TTL seconds: no
+-- badges, and auto-start and the CI watch wait for the next report.
+local function expireAgents(state: State)
+	if state.agentsSeen and nowSec() - (state.agentsAt or 0) > Model.AGENTS_TTL then
+		state.agents, state.agentsSeen = {}, false
+	end
 end
 
 -- Stores Issue `id`'s CI record (nil deletes it) in memory and kv.
@@ -1093,13 +1206,20 @@ local function startAgent(state: State, ids: { string }, opts: { model: string?,
 				return
 			end
 		end
-		kvSet("linear-todo.start", Model.startPrompts(entries, opts))
+		local items = Model.startPrompts(entries, opts)
+		if auto then
+			for _, it in items do
+				it.auto = true
+			end
+		end
+		kvSet("linear-todo.start", items)
 		state.starting = true
 		state.cx:render()
 	end)
 end
 
 autoTick = function(state: State)
+	expireAgents(state)
 	local settings = Model.autoSettings(kvGet("linear-todo.auto"))
 	local s = setupOf()
 	-- Start is async: the 20 s gap keeps one batch in flight.
@@ -1166,9 +1286,15 @@ autoTick = function(state: State)
 end
 
 ciTick = function(state: State)
+	expireAgents(state)
+	-- Without the window half's report, a chat would look absent and its red CI unwatched.
+	if not state.agentsSeen then
+		return
+	end
 	local ids: { string } = {}
 	for id, a in state.agents do
-		if a.state == "idle" or a.state == "exited" then
+		-- A chat the board did not start (adopted) is left alone entirely.
+		if not a.adopted and (a.state == "idle" or a.state == "exited") then
 			table.insert(ids, id)
 		end
 	end
@@ -1189,24 +1315,28 @@ ciTick = function(state: State)
 				if g ~= state.gen or not alive(state.cx.pane) then
 					return
 				end
+				local agent = state.agents[id]
+				if agent and agent.adopted then
+					return
+				end
 				local pr = if res.status == 0 then Model.prStatus(res.stdout) else nil
 				local done = pr ~= nil and (pr.state == "MERGED" or pr.state == "CLOSED")
 				if (state.prDone[id] == true) ~= done then
 					state.prDone[id] = if done then true else nil
 					state.cx:render()
 				end
-				local agent = state.agents[id]
 				local step = Model.ciStep(state.ci[id], pr, agent and agent.state, Model.CI_ROUNDS)
 				local entry = step.entry
 				if step.action == "send" then
-					if not agent or agent.state == "exited" or state.sending or not pr or not entry then
+					local pane = agent and agent.pane
+					if not agent or agent.state == "exited" or not pane or state.sending or not pr or not entry then
 						-- Nothing stored: the next sync tries again.
 						state.ciAt[id] = 0
 						return
 					end
 					setCi(state, id, entry)
 					kvSet("linear-todo.send", {
-						pane = agent.pane,
+						pane = pane,
 						label = issue.identifier,
 						prompt = Model.ciPrompt(issue.identifier, pr, entry.rounds, Model.CI_ROUNDS),
 						ids = { id },
@@ -1252,8 +1382,20 @@ end
 
 -- Asks the window half to focus chat `pane` (Model.FOCUS_TITLE); it answers with "focused".
 local function focusPane(state: State, pane: number)
-	kvSet("linear-todo.focus", pane)
+	kvSet("linear-todo.focus", { pane = pane })
 	state.focusing = true
+end
+
+-- Opens Issue `id`'s chat: focuses its pane, or asks the window half to resume its closed session.
+local function openChat(state: State, id: string)
+	local a = state.agents[id]
+	local pane, key = a and a.pane, a and a.key
+	if pane then
+		focusPane(state, pane)
+	elseif a and a.resume and key then
+		kvSet("linear-todo.focus", { resume = key })
+		state.focusing = true
+	end
 end
 
 -- j / k: the next or previous issue in the board's own order (the card: the Tasks View's).
@@ -1397,11 +1539,8 @@ runDetail = function(state: State, dt: Detail.Detail, intent: Detail.Intent)
 			end
 			kvSet(foldersKey(state), folders)
 		end
-	elseif intent == "pane" then
-		local a = state.agents[dt.id]
-		if a then
-			focusPane(state, a.pane)
-		end
+	elseif intent == "chat" then
+		openChat(state, dt.id)
 	elseif intent == "done" then
 		toggleDone(state, dt.id)
 	elseif intent == "full" then
@@ -1789,6 +1928,12 @@ local function menuItems(state: State, m: Menu): { Item }
 		SEP,
 	} else {}
 	if n == 1 then
+		local a = state.agents[m.id]
+		if a and a.pane then
+			table.insert(items, 1, { key = "chat", text = "Open chat" })
+		elseif a and a.resume and a.key then
+			table.insert(items, 1, { key = "chat", text = "Resume chat" })
+		end
 		if board then
 			table.insert(items, { key = "open", text = "Open issue", hint = "Enter" })
 		end
@@ -1882,7 +2027,9 @@ local function runItem(state: State, m: Menu, key: string, cx: BlockCx)
 		end
 		return
 	end
-	if key == "open" then
+	if key == "chat" then
+		openChat(state, m.id)
+	elseif key == "open" then
 		openDetail(state, m.id)
 	elseif key == "start" then
 		startAgent(state, m.ids)
@@ -2093,12 +2240,14 @@ local function act(state: State, name: string, value: string, cx: BlockCx)
 		openDetail(state, value)
 	elseif name == "tglyph" then
 		-- A linked issue's glyph shows its chat's state, and clicking it goes there.
-		local a = state.agents[value]
-		if a then
-			focusPane(state, a.pane)
+		local c = chatOf(state, value)
+		if c and c.open then
+			openChat(state, value)
 		else
 			toggleDone(state, value)
 		end
+	elseif name == "chat" then
+		openChat(state, value)
 	elseif name == "tdone" then
 		toggleDone(state, value)
 	elseif name == "tback" then
@@ -2194,9 +2343,13 @@ local function act(state: State, name: string, value: string, cx: BlockCx)
 		end
 		kvSet("linear-todo.folded", state.folded)
 		return
-	elseif name == "mine" then
-		state.mine = not state.mine
-		kvSet("linear-todo.mine", state.mine)
+	elseif name == "mine" or name == "chat-filter" then
+		if name == "mine" then
+			state.mine = not state.mine
+			kvSet("linear-todo.mine", state.mine)
+		elseif table.find(Model.CHAT_KINDS, value) then
+			state.chatFilter = if state.chatFilter == value then nil else value
+		end
 		local cols = columnsOf(state)
 		if not visible(cols, state.sel) then
 			state.sel, state.confirm = nil, nil
@@ -2701,6 +2854,18 @@ local function itemProps(state: State, issue: any, class: string, dropHere: bool
 	}
 end
 
+-- Issue `id`'s chat badge (`c` from chatOf): a button that opens the chat, or a plain span when it
+-- cannot be opened (closed for good, or only blocked by the CI watch).
+local function chatBadge(id: string, c: ChatView, class: string): Node
+	return el(if c.open then "button" else "span", "chat", "chat", {
+		class = class,
+		text = c.text,
+		title = c.tip,
+		attrs = { ["data-kind"] = c.kind },
+		actions = if c.open then { click = "chat=" .. id } else nil,
+	})
+end
+
 local function card(state: State, issue: any, col: Column, liftState: string?): Node
 	local id = issue.id
 	local _, title = Model.effective(issue, state.overlay)
@@ -2711,6 +2876,10 @@ local function card(state: State, issue: any, col: Column, liftState: string?): 
 	local parent = issue.parent
 	if type(parent) == "table" and type(parent.identifier) == "string" then
 		table.insert(top, el("span", "parent", "parent", { class = "lt-parent", text = "↳ " .. parent.identifier, title = "Sub-issue of " .. parent.identifier }))
+	end
+	local chat = chatOf(state, id)
+	if chat then
+		table.insert(top, chatBadge(id, chat, "lt-chat"))
 	end
 	table.insert(top, el("span", "spacer", "sp", { class = "lt-spacer" }))
 	controls(state, id, top, false)
@@ -2738,6 +2907,7 @@ local function card(state: State, issue: any, col: Column, liftState: string?): 
 		actions = { click = "split=" .. id },
 	}))
 	local props = itemProps(state, issue, "lt-card", liftState ~= nil and col.state.id ~= liftState)
+	props.attrs["data-chat"] = chat and chat.kind
 	-- Top row and chips take about three lines; the title gets the rest.
 	props.min = { h = (state.cardH + 3) .. "lines" }
 	return el("div", "card", id, props, {
@@ -2747,8 +2917,9 @@ local function card(state: State, issue: any, col: Column, liftState: string?): 
 	})
 end
 
--- `kids`: its sub-issues follow it in this group (the connector line starts under it).
-local function row(state: State, issue: any, col: Column, liftState: string?, tree: Model.Tree, kids: boolean): Node
+-- `kids`: its sub-issues follow it in this group (the connector line starts under it). `cell`: some
+-- Issue has a chat, so every row gets the chat cell and the badges line up as a column.
+local function row(state: State, issue: any, col: Column, liftState: string?, tree: Model.Tree, kids: boolean, cell: boolean): Node
 	local id = issue.id
 	local _, title = Model.effective(issue, state.overlay)
 	local items: { Node } = { pickBox(state, id) }
@@ -2767,6 +2938,10 @@ local function row(state: State, issue: any, col: Column, liftState: string?, tr
 	if not (state.edit and state.edit.issueId == id) then
 		table.insert(items, el("span", "spacer", "sp", { class = "lt-spacer" }))
 	end
+	local chat = chatOf(state, id)
+	if cell then
+		table.insert(items, el("span", "chatcell", "chatcell", { class = "lt-chatcell" }, if chat then { chatBadge(id, chat, "lt-chat") } else nil))
+	end
 	extras(issue, items)
 	local av = avatar(issue)
 	if av then
@@ -2778,11 +2953,13 @@ local function row(state: State, issue: any, col: Column, liftState: string?, tr
 	end
 	local props = itemProps(state, issue, "lt-row", liftState ~= nil and col.state.id ~= liftState)
 	props.attrs["data-depth"] = if tree.depth > 0 then tostring(tree.depth) else nil
+	props.attrs["data-chat"] = chat and chat.kind
 	return el("div", "row", id, props, items)
 end
 
--- A Kanban column, or a List group when `list`: the same head, with cards or rows under it.
-local function column(state: State, col: Column, liftState: string?, list: boolean): Node
+-- A Kanban column, or a List group when `list` (`cell`: its rows carry the chat cell): the same
+-- head, with cards or rows under it.
+local function column(state: State, col: Column, liftState: string?, list: boolean, cell: boolean): Node
 	local stateId = col.state.id
 	local items: { Node } = {}
 	local itemClass = if list then "lt-row" else "lt-card"
@@ -2801,7 +2978,7 @@ local function column(state: State, col: Column, liftState: string?, list: boole
 		shown, tree = Model.nest(shown)
 		for i, issue in shown do
 			local nxt = shown[i + 1]
-			table.insert(items, row(state, issue, col, liftState, tree[issue.id], nxt ~= nil and tree[nxt.id].depth > tree[issue.id].depth))
+			table.insert(items, row(state, issue, col, liftState, tree[issue.id], nxt ~= nil and tree[nxt.id].depth > tree[issue.id].depth, cell))
 		end
 	else
 		for _, issue in shown do
@@ -2852,12 +3029,10 @@ local function taskRow(state: State, issue: any, liftState: string?): Node
 	local stype: string = if st then st.type else "unstarted"
 	local now = nowSec()
 	local a = state.agents[id]
-	local ci = state.ci[id]
-	local blocked = ci and ci.blocked
-	local kind = if blocked then "blocked" elseif a then Model.agentKind(a.state) else nil
-	local line = if blocked then Model.blockedLine(blocked) elseif a then Model.agentLine(kind, now - a.since) else nil
+	local chat = chatOf(state, id)
+	local kind = chat and chat.kind
 	local meta: { Node } = {
-		if line then el("span", "t-agent", "agent", { class = "lt-t-agent", attrs = { ["data-kind"] = kind }, text = line })
+		if chat then chatBadge(id, chat, "lt-chat lt-t-agent")
 			else el("span", "t-state", "state", { class = "lt-t-state", text = if st then st.name else "" }),
 	}
 	local function pill(key: string, tone: string, text: string, c: string?)
@@ -2874,7 +3049,7 @@ local function taskRow(state: State, issue: any, liftState: string?): Node
 			pill("l" .. i, "label", labels[i].name, Model.labelClass(labels[i].color))
 		end
 	end
-	if a then
+	if a and a.pane then
 		pill("pane", "pane", "pane")
 	end
 	pill("id", "id", issue.identifier)
@@ -2915,8 +3090,8 @@ local function taskRow(state: State, issue: any, liftState: string?): Node
 		el("button", "t-glyph", "glyph", {
 			class = "lt-t-glyph",
 			attrs = { ["data-kind"] = kind or stype },
-			aria = if a then "Open its chat" elseif done then "Reopen" else "Mark as done",
-			title = if a then "Open its chat" elseif done then "Reopen" else "Mark as done",
+			aria = if chat and chat.open then "Open its chat" elseif done then "Reopen" else "Mark as done",
+			title = if chat and chat.open then "Open its chat" elseif done then "Reopen" else "Mark as done",
 			actions = { click = "tglyph=" .. id },
 		}),
 		el("div", "t-text", "text", { class = "lt-t-text" }, {
@@ -2989,16 +3164,11 @@ local function tasksView(state: State, cols: { Column }, liftState: string?): No
 				pos = i
 			end
 		end
-		local a = state.agents[dt.id]
-		local ci = state.ci[dt.id]
-		local blocked = ci and ci.blocked
-		local kind = if a then Model.agentKind(a.state) else nil
+		local chat = chatOf(state, dt.id)
 		local m = state.menu
 		table.insert(kids, Detail.card(dt, issue, ctxOf(state), {
-			agent = if blocked then { kind = "blocked", line = Model.blockedLine(blocked) }
-				elseif a then { kind = kind, line = Model.agentLine(kind, nowSec() - a.since) }
-				else nil,
-			live = a ~= nil and a.state ~= "exited",
+			agent = if chat then { kind = chat.kind, line = chat.text, title = chat.tip } else nil,
+			chat = chatState(state, dt.id),
 			pos = pos,
 			total = #order,
 			menu = m ~= nil and m.id == dt.id and m.anchor == CARD_MORE,
@@ -3035,6 +3205,27 @@ local function autoChip(state: State): Node
 		attrs = { ["data-on"] = flag(on), ["data-hold"] = flag(hold) },
 		actions = { click = "auto-toggle" },
 	})
+end
+
+-- The header's chat summary: one toggle per chat kind with how many of the Issues shown (after
+-- Mine, before this filter) have it; a zero count shows only while it is the active filter.
+local function chatChips(state: State): { Node }
+	local counts = Model.chatCounts(chatKinds(state), Model.list(columnsOf(state, true)))
+	local out: { Node } = {}
+	for _, kind in Model.CHAT_KINDS do
+		local n, on = counts[kind] or 0, state.chatFilter == kind
+		if n > 0 or on then
+			local label = Model.chatLabel(kind) or kind
+			table.insert(out, el("button", "chatsum", kind, {
+				class = "lt-tab lt-chatsum",
+				text = n .. " " .. label,
+				title = if on then "Showing only issues whose chat reads " .. label .. "; click to show all" else "Show only issues whose chat reads " .. label,
+				attrs = { ["data-kind"] = kind, ["data-on"] = flag(on), ["aria-pressed"] = if on then "true" else "false" },
+				actions = { click = "chat-filter=" .. kind },
+			}))
+		end
+	end
+	return out
 end
 
 local function header(state: State, count: number): { Node }
@@ -3081,6 +3272,7 @@ local function header(state: State, count: number): { Node }
 				el("button", "size-btn", "reset", { class = "lt-tab", text = "Auto", aria = "Default card size", actions = { click = "size=reset" } }),
 			}),
 			autoChip(state),
+			el("div", "chatsums", "chatsums", { class = "lt-chatsums" }, chatChips(state)),
 			el("span", "count", "count", { class = "lt-count", text = tostring(count) }),
 			el("span", "spacer", "sp", { class = "lt-spacer" }),
 			el("button", "new", "new", { class = "lt-new", text = "+ New issue", aria = "New issue", title = "New issue (c)", actions = { click = "new" } }),
@@ -3261,6 +3453,7 @@ local function empty(state: State, kids: { Node }, text: string): BlockView
 end
 
 local function view(state: State): BlockView
+	expireAgents(state)
 	local cl = state.cleanup
 	if cl then
 		return { main = region("main", Cleanup.view(cl)) }
@@ -3281,7 +3474,7 @@ local function view(state: State): BlockView
 		end
 		local m = state.menu
 		return {
-			main = region("main", Detail.view(dt, opened, c, pos, #list, if not m then nil elseif m.split then "split" else "more")),
+			main = region("main", Detail.view(dt, opened, c, pos, #list, if not m then nil elseif m.split then "split" else "more", chatState(state, dt.id))),
 			dock = dock(state),
 			layer = if state.draft then region("layer", Create.view(state.draft, c))
 				elseif dt.d.pop then region("layer", { Create.scrim("cm-unpop"), Create.popover(dt.d, c) })
@@ -3311,9 +3504,10 @@ local function view(state: State): BlockView
 		table.insert(kids, tasksView(state, cols, liftState))
 	else
 		local list = state.view == "list"
+		local cell = list and next(chatKinds(state)) ~= nil
 		local nodes: { Node } = {}
 		for _, col in cols do
-			table.insert(nodes, column(state, col, liftState, list))
+			table.insert(nodes, column(state, col, liftState, list, cell))
 		end
 		if list then
 			table.insert(kids, el("div", "rows", "rows", { class = "lt-listview" }, nodes))
@@ -3505,18 +3699,74 @@ tern.block.define("board", {
 			return
 		end
 		local value = if type(ev.value) == "string" then ev.value else ""
-		-- From the window half: the linked chat of each issue and its agent state.
+		-- From the window half: one row per chat, linked to an issue by id or (adopted) by identifier.
 		if ev.act == "agents" then
-			local now, agents: { [string]: Agent } = nowSec(), {}
-			for _, a in (if type(ev.agents) == "table" then ev.agents else {}) do
-				if type(a) == "table" and type(a.issue) == "string" and type(a.pane) == "number" and type(a.state) == "string" then
-					local old = state.agents[a.issue]
-					agents[a.issue] = {
-						pane = a.pane,
-						state = a.state,
+			local now = nowSec()
+			state.agentsAt = now
+			local byIdent: { [string]: string } = {}
+			for _, issue in state.issues do
+				if type(issue.identifier) == "string" then
+					byIdent[issue.identifier] = issue.id
+				end
+			end
+			local function str(v: any): string?
+				return if type(v) == "string" then v else nil
+			end
+			local groups: { [string]: { any } } = {}
+			for _, r in (if type(ev.agents) == "table" then ev.agents else {}) do
+				if type(r) ~= "table" or type(r.state) ~= "string" then
+					continue
+				end
+				-- An identifier that is no issue of this board ("UTF-8") is dropped.
+				local id = if type(r.issue) == "string" then r.issue elseif type(r.ident) == "string" then byIdent[r.ident] else nil
+				local pane = if type(r.pane) == "number" then r.pane else nil
+				local ended = if type(r.ended) == "number" then r.ended else nil
+				if not id or not (pane or ended) then
+					continue
+				end
+				if ended then
+					-- A closed chat of a done or canceled issue is not shown.
+					local issue = find(state, id)
+					local stateId = if issue then Model.effective(issue, state.overlay) else nil
+					local st = Model.stateById(state.states, stateId)
+					if st and (st.type == "completed" or st.type == "canceled") then
+						continue
+					end
+				end
+				local rows = groups[id] or {}
+				groups[id] = rows
+				table.insert(rows, {
+					pane = pane,
+					state = r.state,
+					cwd = str(r.cwd),
+					unseen = r.unseen == true,
+					failed = r.failed == true,
+					adopted = r.adopted == true,
+					error = str(r.error),
+					ended = ended,
+					resume = r.resume == true,
+					key = str(r.key),
+				})
+			end
+			local agents: { [string]: Agent } = {}
+			for id, rows in groups do
+				local r, also = Model.chatPick(rows)
+				if r then
+					local old = state.agents[id]
+					agents[id] = {
+						pane = r.pane,
+						state = r.state,
 						-- The time in this state runs on while the same chat stays in it.
-						since = if old and old.pane == a.pane and old.state == a.state then old.since else now,
-						cwd = if type(a.cwd) == "string" then a.cwd else nil,
+						since = if old and old.pane == r.pane and old.state == r.state then old.since else now,
+						cwd = r.cwd,
+						unseen = r.unseen,
+						failed = r.failed,
+						adopted = r.adopted,
+						error = r.error,
+						ended = r.ended,
+						resume = r.resume,
+						key = r.key,
+						also = also,
 					}
 				end
 			end

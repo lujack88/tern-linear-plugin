@@ -128,6 +128,9 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(#Model.list(Model.columns(issues, STATES, {})) == 3, "all without mine")
 			local mine = ids(Model.list(Model.columns(issues, STATES, {}, { mine = "me" })), "identifier")
 			check(mine == "ENG-1", "mine " .. mine)
+			local only = ids(Model.list(Model.columns(issues, STATES, {}, { only = { i2 = true, i3 = true } })), "identifier")
+			check(only == "ENG-2,ENG-3" or only == "ENG-3,ENG-2", "only " .. only)
+			check(ids(Model.list(Model.columns(issues, STATES, {}, { mine = "me", only = { i2 = true } })), "identifier") == "", "mine and only")
 		end,
 	},
 	{
@@ -508,7 +511,10 @@ local cases: { { name: string, fn: () -> () } } = {
 		fn = function()
 			check(Model.agentKind("working") == "running", "working")
 			check(Model.agentKind("waiting_input") == "needs", "waiting")
-			check(Model.agentKind("idle") == "review", "idle")
+			check(Model.agentKind("idle") == "idle" and Model.agentKind("idle", false, false) == "idle", "idle, seen")
+			check(Model.agentKind("idle", true) == "review", "idle, unseen")
+			check(Model.agentKind("idle", true, true) == "failed" and Model.agentKind("idle", false, true) == "failed", "failed, seen or not")
+			check(Model.agentKind("working", true, true) == "running", "working again")
 			check(Model.agentKind("exited") == "stopped", "exited")
 			check(Model.agentKind("weird") == nil and Model.agentKind(nil) == nil and Model.agentKind(3) == nil, "unknown")
 		end,
@@ -522,8 +528,123 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(Model.agentLine("running", 3900) == "Working · 1h 5m", "1h 5m")
 			check(Model.agentLine("needs", 5) == "Needs you", "needs")
 			check(Model.agentLine("review", nil) == "Ready for you", "review")
-			check(Model.agentLine("stopped", nil) == "Stopped", "stopped")
+			check(Model.agentLine("stopped", nil) == "Stopped" and Model.agentLine("stopped", nil, true) == "Stopped · Resume", "stopped")
+			check(Model.agentLine("idle", nil) == "Idle" and Model.agentLine("failed", nil) == "Failed", "idle and failed")
+			check(Model.agentLine("review", nil, true) == "Ready for you" and Model.agentLine("blocked", nil) == nil, "resume only when stopped")
+			check(Model.chatLabel("blocked") == "Blocked" and Model.chatLabel("running") == "Working" and Model.chatLabel(nil) == nil, "labels")
 			check(Model.agentLine(nil, 10) == nil and Model.agentLine("x", nil) == nil, "none")
+		end,
+	},
+	{
+		name = "chatIdents",
+		fn = function()
+			local function got(tab: string?, title: string?, first: string?): string
+				return table.concat(Model.chatIdents(tab, title, first), ",")
+			end
+			local start = Model.startPrompt(issue(4, "todo", { title = "Follow-up to ENG-9" }), "Follow-up to ENG-9", "Todo", "See ENG-12.")
+			check(got(nil, "", start) == "ENG-4", "Start prompt " .. got(nil, "", start))
+			local one = { issue = issue(5, "todo"), title = "T5", stateName = "Todo", description = "d" }
+			local two = { issue = issue(6, "todo"), title = "T6 like ENG-5", stateName = "Todo", description = "d" }
+			check(got(nil, nil, Model.contextPrompt({ one })) == "ENG-5", "Send prompt")
+			check(got(nil, nil, Model.contextPrompt({ one, two })) == "ENG-5,ENG-6", "bulk prompt " .. got(nil, nil, Model.contextPrompt({ one, two })))
+			check(got("FIX-7 terms", "omp ENG-1", start) == "FIX-7", "tab name first")
+			check(got("", "Review ENG-1 and ENG-2", start) == "ENG-1", "then the title's first")
+			check(got("Legal", "LEGAL: Write Terms of Use", "work on FIX-111 please\nand FIX-2") == "FIX-111", "first line of another message")
+			check(got(nil, nil, "hello\nFIX-2") == "", "not past the first line")
+			check(got(nil, "UTF-8 notes", nil) == "UTF-8", "the board drops non-issues")
+			check(got(nil, "LEGAL: Write Terms", nil) == "" and got(nil, "GPT-4o and fix-12 xFIX-3x", nil) == "", "no identifier")
+			check(got(nil, nil, nil) == "" and got("", "", "") == "", "empty")
+		end,
+	},
+	{
+		name = "chatPick",
+		fn = function()
+			local function pick(rows: { any }): (string, string)
+				local r, also = Model.chatPick(rows)
+				return tostring(r and (r.pane or r.ended)), table.concat(also, ",")
+			end
+			local p, also = pick({ { pane = 1, state = "idle", adopted = true }, { pane = 2, state = "waiting_input", adopted = true }, { pane = 3, state = "working" } })
+			check(p == "2" and also == "running,idle", "the most urgent chat shows: " .. p .. " " .. also)
+			p, also = pick({ { pane = 3, state = "exited" }, { pane = 1, state = "idle", adopted = true } })
+			check(p == "1" and also == "stopped", "an exited chat loses: " .. p .. " " .. also)
+			p = pick({ { pane = 3, state = "idle" }, { pane = 8, state = "idle", adopted = true } })
+			check(p == "3", "the board's own chat among equals")
+			local rows = {
+				{ pane = 1, state = "exited", adopted = true },
+				{ pane = 2, state = "idle", adopted = true },
+				{ pane = 3, state = "working", adopted = true },
+				{ pane = 4, state = "idle", unseen = true, adopted = true },
+				{ pane = 5, state = "idle", failed = true, adopted = true },
+				{ pane = 6, state = "waiting_input", adopted = true },
+			}
+			p, also = pick(rows)
+			check(p == "6" and also == "failed,review,running,idle,stopped", "urgency: " .. p .. " " .. also)
+			p = pick({ { pane = 1, state = "idle", adopted = true }, { pane = 9, state = "idle", adopted = true } })
+			check(p == "9", "newest pane among equals")
+			p, also = pick({ { state = "exited", ended = 50 }, { pane = 2, state = "exited", adopted = true } })
+			check(p == "2" and also == "", "a closed chat loses to an open one")
+			p, also = pick({ { state = "exited", ended = 50 }, { state = "exited", ended = 70 } })
+			check(p == "70" and also == "", "the chat closed last")
+			p, also = pick({ { pane = 4, state = "working" } })
+			check(p == "4" and also == "", "one chat")
+			check(Model.chatPick({}) == nil, "none")
+		end,
+	},
+	{
+		name = "chatCounts",
+		fn = function()
+			local c = Model.chatCounts({ i1 = "needs", i2 = "running", i3 = "running", i9 = "needs" }, { issue(1, "todo"), issue(2, "todo"), issue(3, "prog"), issue(4, "prog") })
+			check(c.needs == 1 and c.running == 2 and c.idle == nil, "counts over the given issues")
+			check(next(Model.chatCounts({ i1 = "needs" }, {})) == nil, "no issues")
+		end,
+	},
+	{
+		name = "linkGone",
+		fn = function()
+			check(not Model.linkGone(false, 9999, false), "never seen")
+			check(not Model.linkGone(true, 29, false) and Model.linkGone(true, 30, false), "30 s after it was seen")
+			check(not Model.linkGone(true, nil, false), "back again")
+			check(Model.linkGone(false, nil, true) and Model.linkGone(true, 1, true), "closed")
+		end,
+	},
+	{
+		name = "sessionId and resumeCommand",
+		fn = function()
+			local id = "01a258cc-d0bb-7382-9a81-3c353515047b"
+			check(Model.sessionId("C:\\Users\\me\\.omp\\agent\\sessions\\-tmp\\2026-12-09T03-15-47-515Z_" .. id .. ".jsonl") == id, "Windows path")
+			check(Model.sessionId("/home/me/.omp/agent/sessions/-srv/2026-12-09T03-15-47-515Z_" .. id .. ".jsonl") == id, "POSIX path")
+			check(Model.sessionId(nil) == nil and Model.sessionId("") == nil and Model.sessionId(tern.json.null) == nil, "none")
+			check(Model.sessionId("/x/session.jsonl") == nil and Model.sessionId("/x/a_" .. id .. ".json") == nil, "no id")
+			check(Model.resumeCommand("D:/p", id, true) == 'omp --config "D:/p/plan-mode.yml" --resume ' .. id, "with the board's overlay")
+			check(Model.resumeCommand("D:/p", id, nil) == "omp --resume " .. id, "plain")
+			check(Model.resumeCommand("D:/p", "a b", true) == nil and Model.resumeCommand("D:/p", 'a"b', nil) == nil and Model.resumeCommand("D:/p", "a;b", nil) == nil, "unsafe id")
+			check(Model.resumeCommand("D:/p", nil, nil) == nil, "no id")
+		end,
+	},
+	{
+		name = "linkCheck",
+		fn = function()
+			check(Model.linkCheck("a", "a", true) == "keep" and Model.linkCheck("a", nil, true) == "keep", "same, or unknown")
+			check(Model.linkCheck("a", "b", true) == "closed", "another chat on the first look")
+			check(Model.linkCheck("a", "b", false) == "update", "a new session later")
+			check(Model.linkCheck(nil, "b", true) == "update" and Model.linkCheck(nil, nil, false) == "keep", "nothing stored")
+		end,
+	},
+	{
+		name = "sessionFor",
+		fn = function()
+			local function f(names: { string }): number?
+				local list = {}
+				for i, n in names do
+					table.insert(list, { id = i, name = n })
+				end
+				return Model.sessionFor(list, "Fixit Co.", "fixit-co", "FIX")
+			end
+			check(f({ "Default", "FIXIT" }) == 2 and f({ "fixit co" }) == 1 and f({ "Fixit Co." }) == 1, "name and first word")
+			check(f({ "x", "fixit-co" }) == 2 and f({ "fix" }) == 1, "URL key and team key")
+			check(f({ "Default", "Fixture", "" }) == nil and f({}) == nil, "no match")
+			check(f({ "Fixit", "FIX" }) == 1, "the first match")
+			check(Model.sessionFor({ { id = 1, name = "" } }, "", nil, nil) == nil, "empty names")
 		end,
 	},
 	{

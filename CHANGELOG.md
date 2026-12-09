@@ -2,6 +2,48 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.13.0 — 2026-12-09
+
+### Added
+
+- Kanban cards and List rows show the state of the issue's chat (Working · 8m,
+  Needs you, Failed, Ready for you, Idle, Stopped, Blocked), as the Tasks View
+  already did. In the List it is a column before the labels.
+- The header shows a chip per chat state with how many issues are in it. A
+  click on a chip shows only those issues, in every View.
+- **Open chat** from every view: the badge on a card or row, the Tasks card,
+  the issue view and the first entry of the `⋮` menu.
+- **Resume chat**: a closed chat whose omp session is known reads **Stopped ·
+  Resume**, and opens that session again in a new tab. It stays until resumed,
+  until a new chat takes the issue, the issue is done, or 30 days; a closed chat
+  whose session is unknown reads **Stopped** for 24 h.
+- **Failed** for a chat whose last turn failed, and **Idle** for a chat that
+  finished and that you have looked at. **Needs you** says in its tooltip when
+  a prompt could not be delivered.
+- Chats you opened yourself are linked to an issue when their first message,
+  tab name or title names it. They count for auto-start.
+- Several chats on one issue: the most urgent shows, with `+1`; the tooltip
+  lists them.
+
+### Changed
+
+- An idle chat reads **Ready for you** until you look at it, then **Idle**.
+- **Open pane** is now **Open chat**.
+- Chats the board opens go into the Tern session named after the Linear
+  workspace, created when missing, each in its own tab. Auto-start no longer
+  takes you to the new chat.
+- CI watch leaves chats it did not start alone.
+
+### Fixed
+
+- Links are no longer dropped while a pane is briefly not listed (a chat now
+  has to be gone for 30 s).
+- Chat state no longer freezes when the status loop stops; the board drops chat
+  state the window has not refreshed for 15 s.
+- CI watch no longer acts before it knows the chats.
+- A chat still working on an issue that is already done no longer holds an
+  auto-start slot.
+
 ## 0.12.0 — 2026-12-09
 
 ### Changed

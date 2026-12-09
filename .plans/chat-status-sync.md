@@ -313,3 +313,16 @@ After the build:
 - Naming a chat's tab after its issue: omp's own titles stay.
 - Following `/new` or `/resume` typed inside a linked chat to its new session.
 - A key for Open chat: clicks only, as asked.
+
+## 11. As built (0.13.0)
+
+Checked in the running Tern before and after the build; where this differs from the sections above, this is what the code does.
+
+- **Seen** is kept by the plugin (kv `linear-todo.marks`): Tern's `alert` turns on for a turn that ends out of sight but stays on after a look, so an idle chat reads Ready for you until its pane has had the focus.
+- **Several chats**: the Issue shows the most urgent one (4.2); the chat the board started wins only among equals.
+- **Session ids** are read again every minute, so a link's session follows its pane.
+- **A missing workspace session** is created, the chat moves in with `move_to_new_tab`, and the session's own first tab is then closed. `replace_if_alone` is not used.
+- **CI watch** leaves chats the board did not start alone entirely: no `gh` call, no message, no Blocked.
+- **Failed**: an interrupted turn is reported as done, so it never reads Failed. No failed turn could be produced to see the label live.
+- Measured: `panes()` + `agents:list()` 0.55 ms with 6 chats; `omp --resume <id>` finds a session from any folder; `cx.layout:focus` switches the Tern session.
+- Not run: auto-start placing a chat end to end (its parts were: a move without focus, the focus returning), the 15 s expiry with a stopped window half, `tern restart`.

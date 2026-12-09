@@ -10,6 +10,10 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.13.0** (2026-12-09): Kanban cards and List rows show the state of the
+issue's chat, the header's status chips count and filter them, and the chat
+opens (or resumes) from every view. See [Linked chats](#linked-chats).
+
 **0.10.0** (2026-11-13, [#9](https://github.com/lujack88/tern-linear-plugin/pull/9)):
 the board takes its colours from your Tern theme, light or dark, instead of a
 fixed Linear palette.
@@ -95,6 +99,15 @@ error.
 - **Tasks**: one list of the open issues with a card beside it that shows the
   selected issue and hands it to an omp chat (see [The Tasks View](#the-tasks-view)).
 
+An issue with a linked chat shows its state as a badge: after the identifier on
+a Kanban card, and in a column before the labels in the List (the column shows
+only while some issue has a chat). Click the badge to open the chat. After Mine,
+the header shows one chip per chat state with how many issues are in it (Needs
+you, Blocked, Failed, Ready for you, Working, Idle, Stopped; empty ones are
+hidden). A click on a chip shows only those issues, in every View; a second click
+shows all again. One chip at a time, not remembered; an active chip stays at `0`
+so you can turn it off. See [Linked chats](#linked-chats).
+
 Each column (Kanban) or group (List) collapses with the `▾` before its name, and
 expands with `▸`; collapsed ones keep their count, and the arrow keys skip them.
 
@@ -118,7 +131,8 @@ opens it):
 
 - **Status ▸**, **Priority ▸**, **Assignee ▸**: open the New issue modal's list in
   the menu, the current value checked, with a filter field and a **‹ Back** row.
-- **Open issue** (`Enter`), **▷ Start in omp**, **Send to chat ▸**, **Open in
+- **Open chat** (or **Resume chat**, when the issue has a linked chat), **Open
+  issue** (`Enter`), **▷ Start in omp**, **Send to chat ▸**, **Open in
   Linear**, **Copy ID**, **Copy link**, **Rename** (`R`), and **Cancel issue**
   (click twice).
 
@@ -153,7 +167,8 @@ open it in place of the board, laid out like Linear's issue page: a centered
   and on the right the issue's place in the board's order (`5 / 11`) with **↓** / **↑**
   (also `J` / `K`).
 - **Below it**: copy the issue URL, copy the ID, copy the git branch name, and the
-  **▷ Start | ▾** split button (▾: New chat or Send to a session).
+  **▷ Start | ▾** split button (▾: New chat or Send to a session); **Open chat**
+  (or **Resume chat**) when the issue has a linked chat.
 - **Title**: edit it in place. It saves on `Enter`, `Tab`, `Esc` or a click elsewhere.
 - **Description**: shown as Markdown. Click it to edit, and it saves when you leave
   it (`Esc`, `Ctrl+Enter`, `Tab` or a click elsewhere). Issue mentions show as
@@ -199,8 +214,8 @@ last update (`now`, `8m`, `3h`, `2d`, `5w`, `4mo`, `1y`; hover for the full date
   else the State name.
 - **Pills**: the priority (Urgent, High, Medium, Low, coloured), up to 2 labels
   with their colour dot, `pane` when a chat is linked, and the identifier.
-- **Glyph**: click it to focus the linked chat; with no linked chat it marks the
-  issue done (or reopens it).
+- **Glyph**: click it (or the chat's state in the meta line) to open the linked
+  chat; with no linked chat it marks the issue done (or reopens it).
 
 On hover the age gives way to actions:
 
@@ -247,8 +262,8 @@ The other board keys (`x`, `m`, `c`, `Alt+C`, `Space`, `Delete` twice,
   - **Project ▾**: recent folders, the board's folder, or type a full path and
     pick **Use <path>**.
   - **Send to chat ▸**: the **Send to chat ▸** list.
-- **Buttons**: **Open issue** (the issue view), **Start** (or **Open pane** when a
-  chat is linked), and **Mark as done** (or **Reopen**).
+- **Buttons**: **Open issue** (the issue view), **Start** (or **Open chat** /
+  **Resume chat** when a chat is linked), and **Mark as done** (or **Reopen**).
 
 Edits offer the usual one-step undo. The card stays open when its issue moves to
 Done or the Backlog; it closes when the issue leaves the board (canceled, synced
@@ -256,21 +271,44 @@ away or hidden by Mine).
 
 ### Linked chats
 
-Each Start and each **Send to chat ▸** links the issue to the chat it opened or
-used (a message sent to Carly is not linked). While a board is open, the row and
-the card show the chat's state, updated every second:
+An issue's linked chat is the omp chat working on it. A chat gets linked when:
 
-- **Working · 8m**: the chat is busy (the glyph spins).
-- **Needs you**: it waits for your input.
-- **Ready for you**: its turn ended.
-- **Stopped**: the chat exited.
+- **▷ Start** (single, bulk or auto-start) opens it, or **Send to chat ▸** sends
+  it the issue (a message sent to Carly is not linked);
+- or you opened it yourself and its first message, its tab name or its pane
+  title names the issue's identifier (`FIX-111`).
+
+While a board is open, Kanban cards, List rows, Tasks rows and the Tasks card
+show the chat's state, updated about every second:
+
+- **Working · 8m**: the chat is busy (the Tasks glyph spins).
+- **Needs you**: it waits for your input. When a prompt could not be delivered
+  (for example omp needs updating), the tooltip says why.
+- **Failed**: its last turn failed. It stays until the chat works again.
+- **Ready for you**: its turn ended and you have not looked at the chat since.
+- **Idle**: its turn ended and you have looked at it.
+- **Stopped**: the chat exited or its tab closed. **Stopped · Resume** when its
+  omp session can be opened again.
 - **Blocked · <reason>**: the Board stopped automatic work on the issue and
   needs you (see [CI watch](#ci-watch)).
 
-**Open pane** on the card, or a click on the row's glyph, focuses the chat; if it
-is closed a toast says "That chat is closed". When the chat's pane is gone the
-link is dropped and the row shows its State again. Closing a chat never changes
-the issue's State.
+When several chats work on one issue, the most urgent one shows, with `+1` (or
+more) after it; the tooltip lists them all.
+
+Open the chat from the badge on a card or row, the Tasks row's glyph, **Open
+chat** on the Tasks card and in the issue view, or **Open chat** in the `⋮`
+menu. It focuses the chat's pane, wherever it is. For a closed chat the same
+places read **Resume chat**: it opens the chat's omp session again in a new tab,
+in the Linear workspace's Tern session, and links it to the issue again.
+
+A closed chat shows **Stopped · Resume** until it is resumed, a new chat takes
+the issue, the issue is done or leaves the board, or 30 days pass. When its
+session is unknown (a chat on another host, an agent other than omp) it shows
+plain **Stopped** for 24 h. Closing a chat never changes the issue's State.
+
+Chats you opened yourself count for [Auto-start](#auto-start) (the issue is not
+started again, its lane and slot are held), but [CI watch](#ci-watch) never
+sends them a message.
 
 ## Moving an issue
 
@@ -397,8 +435,12 @@ Then four steps:
    you, or "Nothing needs you."
 
 skill://domain-modeling must be installed where omp finds it. Linear updates need a
-Linear tool (e.g. the Linear MCP) in that chat. The chat opens in its own tab
-and runs in the board pane's directory, else your home.
+Linear tool (e.g. the Linear MCP) in that chat. The chat runs in the board
+pane's directory, else your home. It opens in its own tab in the Tern session
+named after the Linear workspace (a session whose name matches the workspace's
+name, its first word, its URL key or the team key), created when missing, and
+you are taken to it. If the chat cannot be moved there, it stays where it opened
+and a toast says so.
 
 **Start** on the Tasks View's card starts the same chat, plus the picked
 model (`--model`) and thinking level (`--thinking`), in the picked folder (else
@@ -471,7 +513,8 @@ The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots),
 `Auto · no folder` or `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
-against the slots, unless CI watch saw its PR merged or closed. Each issue
+against the slots, unless its issue is done or CI watch saw its PR merged or
+closed. Each issue
 auto-starts at most once; **▷ Start** still works.
 
 The budget gate reads `omp usage`, at most every 5 minutes. No new chat starts
@@ -479,7 +522,8 @@ while Claude's 5-hour or 7-day window is at 80% or more, or when usage can't be
 read.
 
 Auto-start runs only while a Board is open, after each sync. The chat starts
-exactly as **▷ Start** does: its own tab and plan review, so it stops
+exactly as **▷ Start** does: its own tab in the workspace's Tern session and plan
+review, but you stay where you are. It stops
 only at an escalated plan and the hard stops. It runs in the team's project
 folder: its most recent Start folder, else the folder of a chat linked to one of
 its issues. With neither, it starts nothing and the chip reads `Auto · no folder`:
@@ -487,12 +531,13 @@ Start one issue from a Tasks View card with its Project picked.
 
 ## CI watch
 
-For a linked issue whose chat is **Ready for you** or **Stopped**, the Board
-reads its PR (`gh pr view` on the issue's Linear branch) at most every 2
-minutes. While the chat is **Working** or **Needs you** it stays out.
+For a linked issue whose chat has ended its turn (**Ready for you**, **Idle** or
+**Failed**) or is **Stopped**, the Board reads its PR (`gh pr view` on the
+issue's Linear branch) at most every 2 minutes. While the chat is **Working** or
+**Needs you** it stays out.
 
 - Pending checks: it waits.
-- Failing checks, chat **Ready for you**: it sends that chat the failing check
+- Failing checks, chat open with its turn ended: it sends that chat the failing check
   names and the `gh run view <id> --log-failed` command, without switching to
   it. Once per failing commit, at most 2 rounds per issue; then the issue shows
   **Blocked · CI red after 2 rounds**.
@@ -504,7 +549,7 @@ minutes. While the chat is **Working** or **Needs you** it stays out.
   too. A chat whose PR is merged or closed stops counting against the
   auto-start slots.
 
-The Board never restarts a chat.
+The Board never restarts a chat, and leaves chats you opened yourself alone.
 
 ## Cleaning up worktrees
 

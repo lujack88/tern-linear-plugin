@@ -35,16 +35,17 @@ export type Detail = {
 	subsOpen: boolean,
 	-- What the last "copy" or "open" intent names: "link" / "id" / "branch", or an issue id.
 	target: string?,
-	-- Shown as the Tasks View's card; `live`: its last render had a linked chat alive.
+	-- Shown as the Tasks View's card; `chat`: what its last render offered for the issue's chat,
+	-- "open" (a live chat) or "resume" (a closed one whose session can be opened again).
 	card: boolean?,
-	live: boolean?,
+	chat: string?,
 }
 
 -- What the host should do after a key, click or event: "close", "title" / "desc" (save that
 -- field), "comment" (post it), "next" / "prev" (open the neighbouring issue), "start", "split"
 -- (the Start dropdown), "more" (the issue menu), "copy" / "open" (of `target`), "subissue"
--- (the New issue modal for a sub-issue) or "undo"; from the card also "pane" (focus the linked
--- chat), "done" (complete or reopen), "full" (the full issue view) and "chats" (Send to chat).
+-- (the New issue modal for a sub-issue), "chat" (open or resume the issue's chat) or "undo"; from
+-- the card also "done" (complete or reopen), "full" (the full issue view) and "chats" (Send to chat).
 export type Intent = string
 
 local function el(tag: string, role: string, key: string, props: { [string]: any }?, children: { Node }?): Node
@@ -285,6 +286,7 @@ local INTENTS: { [string]: Intent } = {
 	["dt-done"] = "done",
 	["dt-full"] = "full",
 	["dt-chats"] = "chats",
+	["dt-chat"] = "chat",
 }
 
 -- The card's chosen model in `c.models`, if listed.
@@ -307,7 +309,7 @@ function M.act(dt: Detail, name: string, value: string, c: Create.Ctx, cx: Block
 		dt.target = value
 		return if name == "dt-copy" then "copy" else "open"
 	elseif name == "dt-primary" then
-		return if dt.live then "pane" else "start"
+		return if dt.chat == "open" then "chat" else "start"
 	elseif name == "dt-think" then
 		local m = chosenModel(dt.d, c)
 		dt.d.thinking = Model.nextThinking(dt.d.thinking, if m then m.thinking else nil)
@@ -523,8 +525,10 @@ local function descField(d: Create.Draft, f: Field.Field?, class: string?, place
 end
 
 -- The main region's children for the open issue: `pos` of `total` is its place in the board's
--- order (0 when it is not shown there); `open` the header menu showing, "more" or "split".
-function M.view(dt: Detail, issue: any, c: Create.Ctx, pos: number, total: number, open: string?): { Node }
+-- order (0 when it is not shown there); `open` the header menu showing, "more" or "split"; `chat`
+-- what to offer for the issue's chat, "open" or "resume".
+function M.view(dt: Detail, issue: any, c: Create.Ctx, pos: number, total: number, open: string?, chat: string?): { Node }
+	dt.chat = chat
 	local d = dt.d
 	local info = dt.info
 	local head: { Node } = {
@@ -541,26 +545,35 @@ function M.view(dt: Detail, issue: any, c: Create.Ctx, pos: number, total: numbe
 	end
 	table.insert(head, iconBtn("next", "arrow-down", "Next issue (J)", "dt-next"))
 	table.insert(head, iconBtn("prev", "arrow-up", "Previous issue (K)", "dt-prev"))
+	local tools: { Node } = {
+		el("span", "spacer", "sp", { class = "lt-spacer" }),
+		iconBtn("copy-link", "link", "Copy issue URL", "dt-copy=link"),
+		iconBtn("copy-id", "hash", "Copy issue ID", "dt-copy=id"),
+		iconBtn("copy-branch", "branch", "Copy git branch name", "dt-copy=branch"),
+	}
+	if chat then
+		table.insert(tools, el("button", "dt-chat", "chat", {
+			class = "lt-start lt-dt-chat",
+			text = if chat == "open" then "Open chat" else "Resume chat",
+			title = if chat == "open" then "Focus the chat working on this issue" else "Open this issue's closed chat again in a new tab",
+			actions = { click = "dt-chat" },
+		}))
+	end
+	-- A split button: ▷ Start starts at once, ▾ opens the dropdown (New chat / Send to a session).
+	table.insert(tools, el("div", "split", "split", { class = "lt-split" }, {
+		el("button", "start", "start", { class = "lt-start lt-split-main", text = "▷ Start", title = "Start working on this issue in a new omp chat", actions = { click = "dt-start" } }),
+		el("button", "split-caret", "caret", {
+			class = "lt-start lt-split-caret",
+			text = "▾",
+			aria = "Start or send to a session",
+			title = "Start in a new chat or send to a session",
+			attrs = { ["data-open"] = flag(open == "split") },
+			actions = { click = "dt-split" },
+		}),
+	}))
 	local out: { Node } = {
 		el("div", "head", "head", { class = "lt-head lt-dt-head" }, head),
-		el("div", "dt-tools", "tools", { class = "lt-dt-tools" }, {
-			el("span", "spacer", "sp", { class = "lt-spacer" }),
-			iconBtn("copy-link", "link", "Copy issue URL", "dt-copy=link"),
-			iconBtn("copy-id", "hash", "Copy issue ID", "dt-copy=id"),
-			iconBtn("copy-branch", "branch", "Copy git branch name", "dt-copy=branch"),
-			-- A split button: ▷ Start starts at once, ▾ opens the dropdown (New chat / Send to a session).
-			el("div", "split", "split", { class = "lt-split" }, {
-				el("button", "start", "start", { class = "lt-start lt-split-main", text = "▷ Start", title = "Start working on this issue in a new omp chat", actions = { click = "dt-start" } }),
-				el("button", "split-caret", "caret", {
-					class = "lt-start lt-split-caret",
-					text = "▾",
-					aria = "Start or send to a session",
-					title = "Start in a new chat or send to a session",
-					attrs = { ["data-open"] = flag(open == "split") },
-					actions = { click = "dt-split" },
-				}),
-			}),
-		}),
+		el("div", "dt-tools", "tools", { class = "lt-dt-tools" }, tools),
 	}
 	if dt.error then
 		table.insert(out, el("div", "error", "error", { class = "lt-error", tone = "error", text = dt.error }))
@@ -632,7 +645,7 @@ function M.view(dt: Detail, issue: any, c: Create.Ctx, pos: number, total: numbe
 	return out
 end
 
-export type CardInfo = { agent: { kind: string?, line: string? }?, live: boolean, pos: number, total: number, menu: boolean }
+export type CardInfo = { agent: { kind: string?, line: string?, title: string? }?, chat: string?, pos: number, total: number, menu: boolean }
 
 local function cardIcon(key: string, text: string, label: string, action: string, attrs: { [string]: any }?): Node
 	return el("button", "tc-icon", key, { class = "lt-tc-icon", text = text, aria = label, title = label, attrs = attrs, actions = { click = action } })
@@ -646,7 +659,7 @@ end
 -- The Tasks View's card for the open issue, beside the list: `info` from the host.
 function M.card(dt: Detail, issue: any, c: Create.Ctx, info: CardInfo): Node
 	local d = dt.d
-	dt.live = info.live
+	dt.chat = info.chat
 	local popKind = if d.pop then d.pop.kind else nil
 	local first = info.pos <= 1
 	local last = info.pos == 0 or info.pos >= info.total
@@ -663,7 +676,7 @@ function M.card(dt: Detail, issue: any, c: Create.Ctx, info: CardInfo): Node
 	}
 	if info.agent then
 		table.insert(kids, el("div", "tc-badges", "badges", { class = "lt-tc-badges" }, {
-			el("span", "tc-badge", "agent", { class = "lt-tc-badge", attrs = { ["data-kind"] = info.agent.kind }, text = info.agent.line or "" }),
+			el("span", "tc-badge", "agent", { class = "lt-tc-badge", attrs = { ["data-kind"] = info.agent.kind }, text = info.agent.line or "", title = info.agent.title }),
 		}))
 	end
 	local at = Model.epoch(issue.updatedAt)
@@ -691,17 +704,22 @@ function M.card(dt: Detail, issue: any, c: Create.Ctx, info: CardInfo): Node
 
 	local s = Model.stateById(c.states, d.stateId)
 	local done = s ~= nil and s.type == "completed"
-	table.insert(kids, el("div", "tc-buttons", "buttons", { class = "lt-tc-buttons" }, {
+	local open = info.chat == "open"
+	local buttons: { Node } = {
 		el("button", "tc-btn", "full", { class = "lt-tc-btn", text = "Open issue", actions = { click = "dt-full" } }),
 		el("button", "tc-btn", "primary", {
 			class = "lt-tc-btn",
-			text = if info.live then "Open pane" else "Start",
-			title = if info.live then "Focus the chat working on this issue" else "Start working on this issue in a new omp chat",
+			text = if open then "Open chat" else "Start",
+			title = if open then "Focus the chat working on this issue" else "Start working on this issue in a new omp chat",
 			attrs = { ["data-primary"] = "true" },
 			actions = { click = "dt-primary" },
 		}),
-		el("button", "tc-btn", "done", { class = "lt-tc-btn", text = if done then "Reopen" else "Mark as done", actions = { click = "dt-done" } }),
-	}))
+	}
+	if info.chat == "resume" then
+		table.insert(buttons, el("button", "tc-btn", "resume", { class = "lt-tc-btn", text = "Resume chat", title = "Open this issue's closed chat again in a new tab", actions = { click = "dt-chat" } }))
+	end
+	table.insert(buttons, el("button", "tc-btn", "done", { class = "lt-tc-btn", text = if done then "Reopen" else "Mark as done", actions = { click = "dt-done" } }))
+	table.insert(kids, el("div", "tc-buttons", "buttons", { class = "lt-tc-buttons" }, buttons))
 	return el("div", "tc-card", "card", { class = "lt-t-card" }, kids)
 end
 

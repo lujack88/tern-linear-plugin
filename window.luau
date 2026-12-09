@@ -111,69 +111,374 @@ local function send(cx: WindowCx, panes: { number }, ev: { [string]: any })
 	end
 end
 
--- kv `links`: Issue id → the pane of the omp chat started for or sent that Issue. Copied key by
+-- Linked chats -----------------------------------------------------------
+
+type Link = { pane: number, session: string?, cwd: string?, started: boolean? }
+type Ended = { at: number, session: string?, cwd: string?, started: boolean?, ident: boolean? }
+
+local function str(v: any): string?
+	return if type(v) == "string" and v ~= "" then v else nil
+end
+
+local function paneKey(pane: number): string
+	return string.format("%.0f", pane)
+end
+
+-- kv `links`: Issue id → the omp chat started for or sent that Issue: its pane, its omp session and
+-- folder once known, and whether Start opened it (a bare pane number before 0.13.0). Copied key by
 -- key: stored tables may be read-only.
-local function links(): { [string]: number }
-	local out: { [string]: number } = {}
+local function links(): { [string]: Link }
+	local out: { [string]: Link } = {}
 	local stored = kvGet(P .. "links")
 	if type(stored) == "table" then
-		for id, pane in stored do
-			if type(id) == "string" and type(pane) == "number" then
-				out[id] = pane
+		for id, l in stored do
+			if type(id) ~= "string" then
+				continue
+			elseif type(l) == "number" then
+				out[id] = { pane = l }
+			elseif type(l) == "table" and type(l.pane) == "number" then
+				out[id] = { pane = l.pane, session = str(l.session), cwd = str(l.cwd), started = l.started == true or nil }
 			end
 		end
 	end
 	return out
 end
 
+-- kv `ended`: the chats that closed, by Issue id, or by Issue identifier (`ident`) for a chat the
+-- board had not linked itself.
+local function endedChats(): { [string]: Ended }
+	local out: { [string]: Ended } = {}
+	local stored = kvGet(P .. "ended")
+	if type(stored) == "table" then
+		for key, e in stored do
+			if type(key) == "string" and type(e) == "table" and type(e.at) == "number" then
+				out[key] = { at = e.at, session = str(e.session), cwd = str(e.cwd), started = e.started == true or nil, ident = e.ident == true or nil }
+			end
+		end
+	end
+	return out
+end
+
+-- kv `marks`: pane → "failed" (its last turn failed) or "seen" (you looked at it since its turn
+-- ended). Tern's own alert flag stays set after a look, so the look is kept here.
+-- shortcut: a mark whose pane closed while the plugin reloaded stays (a few bytes); prune by age if it matters.
+local function marks(): { [string]: string }
+	local out: { [string]: string } = {}
+	local stored = kvGet(P .. "marks")
+	if type(stored) == "table" then
+		for k, v in stored do
+			if type(k) == "string" and (v == "failed" or v == "seen") then
+				out[k] = v
+			end
+		end
+	end
+	return out
+end
+
+-- What this window VM knows of panes: it saw them alive, since when it misses them, that they
+-- closed, and their omp session (`tern inspect`, local panes only).
+local seenAlive: { [number]: boolean } = {}
+local missingAt: { [number]: number } = {}
+local closedPanes: { [number]: boolean } = {}
+local paneSession: { [number]: string } = {}
+local sessionTries: { [number]: number } = {}
+local inspecting, inspectAt, firstLook = false, -math.huge, true
+
+-- Reads the omp session of every local pane when a linked chat lacks one, on the first tick of
+-- this VM and every minute, so a link's session follows its pane. On the first look a link whose
+-- pane runs another session is closed: the pane id went to a different chat (Model.linkCheck).
+local function resolveSessions(want: { number })
+	local now = tern.now()
+	local need = firstLook or (#want > 0 and now - inspectAt >= 60000)
+	for _, pane in want do
+		if not paneSession[pane] and (sessionTries[pane] or 0) < 3 then
+			need = true
+		end
+	end
+	if not need or inspecting or now - inspectAt < 5000 then
+		return
+	end
+	inspecting, inspectAt = true, now
+	for _, pane in want do
+		if not paneSession[pane] then
+			sessionTries[pane] = (sessionTries[pane] or 0) + 1
+		end
+	end
+	local ok = pcall(tern.process.run, { "tern", "inspect", "--json" }, { timeout_ms = 5000 }, function(res: any)
+		inspecting = false
+		local decoded: any = if res.status == 0 then select(2, pcall(tern.json.decode, res.stdout)) else nil
+		if type(decoded) ~= "table" or type(decoded.panes) ~= "table" then
+			return
+		end
+		local current: { [number]: string } = {}
+		for _, p in decoded.panes do
+			local id = if type(p) == "table" and type(p.pane) == "number" then Model.sessionId(p.omp_session_file) else nil
+			if id then
+				current[p.pane] = id
+				paneSession[p.pane] = id
+			end
+		end
+		local first = firstLook
+		firstLook = false
+		local map, ended = links(), endedChats()
+		local changed, closed = false, false
+		for id, l in map do
+			local step = Model.linkCheck(l.session, current[l.pane], first)
+			if step == "closed" then
+				ended[id] = { at = nowSec(), session = l.session, cwd = l.cwd, started = l.started }
+				map[id], changed, closed = nil, true, true
+			elseif step == "update" then
+				l.session, changed = current[l.pane], true
+			end
+		end
+		if changed then
+			kvSet(P .. "links", map)
+		end
+		if closed then
+			kvSet(P .. "ended", ended)
+		end
+	end)
+	if not ok then
+		inspecting = false
+	end
+end
+
+-- Chats the board did not link, by pane: what their first message said they are about, and the
+-- identifiers and folder they had on the last tick (to note their closing).
+local firstMessage: { [number]: { idents: { string }, done: boolean, at: number } } = {}
+local wasAdopted: { [number]: { idents: { string }, cwd: string? } } = {}
+local readBudget = 0
+
+-- The Issue identifiers chat `a` is about (Model.chatIdents). Its first message is read once, on a
+-- timer tick (`deep`), at most `readBudget` chats per tick; a chat still empty is read again after 5 s.
+local function identsOf(cx: WindowCx, a: AgentBlock, tabName: string?, title: string?, deep: boolean): { string }
+	local named = Model.chatIdents(tabName, title, nil)
+	if #named > 0 then
+		return named
+	end
+	local c = firstMessage[a.pane]
+	if not c then
+		c = { idents = {}, done = false, at = -math.huge }
+		firstMessage[a.pane] = c
+	end
+	local now = tern.now()
+	if not c.done and deep and readBudget > 0 and now - c.at >= 5000 then
+		readBudget -= 1
+		c.at = now
+		local ok, msgs = pcall(cx.agents.transcript, cx.agents, a.pane, { last = 1000 })
+		if ok and type(msgs) == "table" then
+			for _, m in msgs :: { any } do
+				if type(m) == "table" and m.role == "user" and type(m.text) == "string" then
+					c.done = true
+					-- A chat cut at 1000 messages no longer shows how it began.
+					if #(msgs :: { any }) < 1000 then
+						c.idents = Model.chatIdents(nil, nil, m.text)
+					end
+					break
+				end
+			end
+		end
+	end
+	return c.idents
+end
+
 local lastSig, lastSent = "", 0
 
--- Sends the boards each linked Issue's chat ({issue, pane, state, cwd?}, by Issue id) when it
--- changed, 4 s passed or `force`; drops links whose pane is gone. Kept to panes, agents and the
--- board events as it runs in a timer (50 ms budget); callers pcall it.
-local function pushAgents(cx: WindowCx, force: boolean?)
+-- Sends the boards one row per chat of an Issue ({issue | ident, pane?, state, …}; docs/sync-model.md)
+-- when the rows changed, 4 s passed or `force`: the linked chats, the chats that name an Issue
+-- themselves, and the closed ones. A link whose pane is gone for good (Model.linkGone) moves to kv
+-- `ended`. Runs in a timer and in event handlers (50 ms budget): `deep` (the timer) also reads
+-- first messages and omp sessions. Callers pcall it.
+local function pushAgents(cx: WindowCx, force: boolean?, deep: boolean?)
 	local all = cx.session:panes()
 	local boards = boardPanes(cx, all)
 	if #boards == 0 then
 		return
 	end
-	local map = links()
-	local rows: { [number]: AgentBlock } = {}
-	for _, a in cx.agents:list() do
-		rows[a.pane] = a
-	end
-	local alive: { [number]: boolean } = {}
+	local now, nowS = tern.now(), nowSec()
+	local info: { [number]: PaneInfo } = {}
 	for _, p in all do
-		alive[p.pane] = true
+		info[p.pane] = p
 	end
+	local agents: { [number]: AgentBlock } = {}
+	for _, a in cx.agents:list() do
+		agents[a.pane] = a
+	end
+	local tabNames: { [number]: string? } = {}
+	for _, t in cx.session:tabs() do
+		tabNames[t.id] = str(t.name)
+	end
+	local focused = cx.session:focused()
+	local mk, mkChanged = marks(), false
+	readBudget = 2
+
 	local list: { { [string]: any } } = {}
-	local pruned = false
-	for id, pane in map do
-		local a = rows[pane]
-		if a then
-			table.insert(list, { issue = id, pane = pane, state = a.state, cwd = if type(a.cwd) == "string" and a.cwd ~= "" then a.cwd else nil })
-		elseif alive[pane] then
-			table.insert(list, { issue = id, pane = pane, state = "exited" })
+	-- Issue ids and identifiers with an open chat.
+	local live: { [string]: boolean } = {}
+	local function add(key: string, ident: boolean, pane: number)
+		local r: { [string]: any } = { pane = pane, state = "exited" }
+		if ident then
+			r.ident, r.adopted = key, true
 		else
-			map[id], pruned = nil, true
+			r.issue = key
+		end
+		local a = agents[pane]
+		if a then
+			local k = paneKey(pane)
+			local p = info[pane]
+			local alert = p ~= nil and p.alert == true
+			if a.state == "working" and mk[k] then
+				mk[k], mkChanged = nil, true
+			elseif a.state == "idle" and alert and focused == pane and mk[k] == nil then
+				mk[k], mkChanged = "seen", true
+			end
+			r.state = a.state
+			r.cwd = str(a.cwd)
+			r.failed = (a.state == "idle" and mk[k] == "failed") or nil
+			r.unseen = (a.state == "idle" and alert and mk[k] == nil) or nil
+			r.error = str((a :: any).delivery_error)
+		end
+		live[key] = true
+		table.insert(list, r)
+	end
+	-- Whether `pane` is gone for good; a pane in sight is noted as seen.
+	local function gone(pane: number): boolean
+		if agents[pane] or info[pane] then
+			seenAlive[pane], missingAt[pane] = true, nil
+			return false
+		end
+		missingAt[pane] = missingAt[pane] or now
+		return Model.linkGone(seenAlive[pane] == true, (now - missingAt[pane]) / 1000, closedPanes[pane] == true)
+	end
+
+	local map, mapChanged = links(), false
+	local ended, endedChanged = endedChats(), false
+	local linked: { [number]: boolean } = {}
+	local want: { number } = {}
+	for id, l in map do
+		linked[l.pane] = true
+		if gone(l.pane) then
+			ended[id] = { at = nowS, session = l.session or paneSession[l.pane], cwd = l.cwd, started = l.started }
+			map[id], mapChanged, endedChanged = nil, true, true
+		elseif agents[l.pane] or info[l.pane] then
+			add(id, false, l.pane)
+			if agents[l.pane] then
+				table.insert(want, l.pane)
+				if not l.cwd and str(agents[l.pane].cwd) then
+					l.cwd, mapChanged = str(agents[l.pane].cwd), true
+				end
+			end
 		end
 	end
-	if pruned then
+	local nowAdopted: { [number]: { idents: { string }, cwd: string? } } = {}
+	for pane, a in agents do
+		if not linked[pane] then
+			gone(pane)
+			local p = info[pane]
+			local idents = identsOf(cx, a, if p and p.tab then tabNames[p.tab] else nil, if p then str(p.title) else nil, deep == true)
+			if #idents > 0 then
+				nowAdopted[pane] = { idents = idents, cwd = str(a.cwd) }
+				table.insert(want, pane)
+			end
+			for _, ident in idents do
+				add(ident, true, pane)
+			end
+		end
+	end
+	-- A chat that named an Issue and is no longer listed: closed, or only out of sight for now.
+	for pane, was in wasAdopted do
+		if not nowAdopted[pane] and not linked[pane] and not agents[pane] then
+			if gone(pane) then
+				for _, ident in was.idents do
+					if not live[ident] then
+						ended[ident], endedChanged = { at = nowS, session = paneSession[pane], cwd = was.cwd, ident = true }, true
+					end
+				end
+			else
+				nowAdopted[pane] = was
+			end
+		end
+	end
+	wasAdopted = nowAdopted
+	for key, e in ended do
+		local age = nowS - e.at
+		-- A new chat took the Issue, or the entry is old: 30 days, or a day when it cannot be resumed.
+		if live[key] or age > 30 * 86400 or (not e.session and age > 86400) then
+			ended[key], endedChanged = nil, true
+		else
+			local r: { [string]: any } = { state = "exited", ended = e.at, key = key, resume = (Model.resumeCommand("", e.session, false) ~= nil) or nil }
+			if e.ident then
+				r.ident, r.adopted = key, true
+			else
+				r.issue = key
+			end
+			table.insert(list, r)
+		end
+	end
+	for k in mk do
+		local pane = tonumber(k)
+		if pane and not agents[pane] and not info[pane] and (seenAlive[pane] or closedPanes[pane]) then
+			mk[k], mkChanged = nil, true
+		end
+	end
+	if mapChanged then
 		kvSet(P .. "links", map)
 	end
-	table.sort(list, function(x, y)
-		return x.issue < y.issue
-	end)
+	if endedChanged then
+		kvSet(P .. "ended", ended)
+	end
+	if mkChanged then
+		kvSet(P .. "marks", mk)
+	end
+
 	local parts: { string } = {}
 	for _, r in list do
-		table.insert(parts, r.issue .. ":" .. r.pane .. ":" .. tostring(r.state) .. ":" .. (r.cwd or ""))
+		table.insert(parts, table.concat({
+			r.issue or "", r.ident or "", tostring(r.pane), r.state, r.cwd or "", tostring(r.unseen), tostring(r.failed),
+			tostring(r.ended), tostring(r.resume), r.error or "",
+		}, ":"))
 	end
-	local sig, now = table.concat(parts, "|"), tern.now()
+	table.sort(parts)
+	local sig = table.concat(parts, "|")
 	if force or sig ~= lastSig or now - lastSent >= 4000 then
 		lastSig, lastSent = sig, now
 		send(cx, boards, { ev = "action", act = "agents", agents = tern.json.array(list) })
 	end
+	if deep then
+		resolveSessions(want)
+	end
 end
+
+-- A turn's end: a failed one is kept (only this event says so), a finished one is unseen again.
+tern.on("agent_finished", function(ev: any, cx: WindowCx)
+	if #boardPanes(cx) == 0 or type(ev.pane) ~= "number" then
+		return
+	end
+	if ev.result == "failed" or ev.result == "done" then
+		local mk = marks()
+		local k = paneKey(ev.pane)
+		local mark = if ev.result == "failed" then "failed" else nil
+		if mk[k] ~= mark then
+			mk[k] = mark :: any
+			kvSet(P .. "marks", mk)
+		end
+	end
+	pcall(pushAgents, cx)
+end)
+
+-- Wake-ups between timer ticks; the push reads the same lists either way.
+tern.on("agent_state", function(_ev: any, cx: WindowCx)
+	pcall(pushAgents, cx)
+end)
+tern.on("focus", function(_ev: any, cx: WindowCx)
+	pcall(pushAgents, cx)
+end)
+tern.on("pane_closed", function(ev: any, cx: WindowCx)
+	if type(ev.pane) == "number" then
+		closedPanes[ev.pane] = true
+	end
+	pcall(pushAgents, cx)
+end)
 
 -- A hand-over is reading the keychain: `answer` waits for it.
 local injecting = false
@@ -248,19 +553,19 @@ end
 
 local sampling = false
 
--- Once per window VM, every second: the keys for boards that ask, and the linked chats' states
--- for the boards' Tasks View. Errors are swallowed so the timer always re-arms.
+-- Once per window VM, every second: the keys for boards that ask, and the chats' states. The timer
+-- re-arms first: a tripped budget ends the call past any pcall, and must not end the loop.
 local function sample()
 	if sampling then
 		return
 	end
 	sampling = true
 	local function tick(cx: WindowCx?)
+		tern.timer(1000, tick)
 		if cx then
 			pcall(answer, cx)
-			pcall(pushAgents, cx)
+			pcall(pushAgents, cx, false, true)
 		end
-		tern.timer(1000, tick)
 	end
 	tern.timer(1000, tick)
 end
@@ -542,9 +847,82 @@ local function sendTo(cx: WindowCx, pane: number | string, label: string, prompt
 end
 
 -- Stores the Issue → chat links (kv `links`) and tells the boards at once.
-local function link(cx: WindowCx, map: { [string]: number })
+local function link(cx: WindowCx, map: { [string]: Link })
 	kvSet(P .. "links", map)
 	pcall(pushAgents, cx, true)
+end
+
+-- Moves chats `panes` into the Tern session of the board's Linear workspace (Model.sessionFor), each
+-- in a tab of its own, creating the session when there is none. An auto-started chat (`auto`) does
+-- not take the view: the focus returns to `prev`. A chat that cannot move stays where it opened.
+local function place(cx: WindowCx, panes: { number }, auto: boolean, prev: number?)
+	local w = active()
+	if not w or #panes == 0 then
+		return
+	end
+	local ok, err = pcall(function()
+		local sessions: any = (cx :: any).sessions
+		local target = Model.sessionFor(sessions:list(), w.orgName, w.orgUrlKey, w.teamKey)
+		-- A new session comes with a tab of its own, closed once a chat is in (an empty session goes away).
+		local spare: { number } = {}
+		if not target then
+			local home = sessions:current()
+			target = sessions:create({ name = w.orgName }).id
+			for _, t in cx.session:tabs() do
+				if (t :: any).session == target then
+					table.insert(spare, (t :: any).pane)
+				end
+			end
+			sessions:switch(home.id)
+		end
+		local sessionOf: { [number]: number } = {}
+		for _, t in cx.session:tabs() do
+			sessionOf[t.id] = (t :: any).session
+		end
+		for _, pane in panes do
+			local tab = cx.session:tab_of(pane)
+			if tab == nil or sessionOf[tab] ~= target then
+				local moved, why = (cx.layout :: any):move_to_new_tab(pane, target, { focus = not auto })
+				if not moved then
+					error(why or "the session did not take it", 0)
+				end
+			end
+		end
+		for _, pane in spare do
+			cx.layout:close(pane)
+		end
+	end)
+	if not ok then
+		cx:toast("info", "The chat stayed in this session", tostring(err))
+	end
+	if auto and prev then
+		pcall(cx.layout.focus, cx.layout, prev)
+	end
+end
+
+-- Opens the closed chat kv `ended` holds under `key` again, in a new tab on its omp session, and
+-- links it to its Issue (a chat known by identifier links itself again by its first message).
+local function resume(cx: WindowCx, key: string)
+	local ended = endedChats()
+	local e = ended[key]
+	local command = if e then Model.resumeCommand(tern.plugin.dir, e.session, e.started) else nil
+	if not e or not command then
+		cx:toast("error", "That chat is closed")
+		return
+	end
+	local ok, pane = pcall((cx.layout :: any).new_tab, cx.layout, { cwd = e.cwd, command = command })
+	if not ok or type(pane) ~= "number" then
+		cx:toast("error", "Could not resume the chat", if ok then nil else tostring(pane))
+		return
+	end
+	ended[key] = nil
+	kvSet(P .. "ended", ended)
+	place(cx, { pane }, false, nil)
+	local map = links()
+	if not e.ident then
+		map[key] = { pane = pane, session = e.session, cwd = e.cwd, started = e.started }
+	end
+	link(cx, map)
 end
 
 -- The board's "Add workspace…", "Start", "Send to chat" and a linked chat's focus: it sets its
@@ -575,8 +953,9 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 			if sendTo(cx, s.pane, tostring(s.label), s.prompt, s.quiet == true) and type(s.pane) == "number" and type(s.ids) == "table" then
 				local map = links()
 				for _, id in s.ids do
-					if type(id) == "string" then
-						map[id] = s.pane
+					local old = if type(id) == "string" then map[id] else nil
+					if type(id) == "string" and not (old and old.pane == s.pane) then
+						map[id] = { pane = s.pane }
 					end
 				end
 				link(cx, map)
@@ -585,10 +964,16 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 		return
 	elseif t == Model.FOCUS_TITLE then
 		send(cx, panes, { ev = "action", act = "focused" })
-		local pane = kvGet(P .. "focus")
+		-- {pane} focuses an open chat (a bare number from a board loaded before 0.13.0), {resume} opens a closed one again.
+		local req = kvGet(P .. "focus")
 		kvSet(P .. "focus", nil)
-		if type(pane) == "number" and not pcall(cx.layout.focus, cx.layout, pane) then
-			cx:toast("error", "That chat is closed")
+		local pane = if type(req) == "table" then req.pane else req
+		if type(pane) == "number" then
+			if not pcall(cx.layout.focus, cx.layout, pane) then
+				cx:toast("error", "That chat is closed")
+			end
+		elseif type(req) == "table" and type(req.resume) == "string" then
+			resume(cx, req.resume)
 		end
 		return
 	end
@@ -604,8 +989,10 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 			boardCwd = p.cwd
 		end
 	end
+	local prev = cx.session:focused()
 	local map = links()
-	local started = false
+	local opened: { number } = {}
+	local auto = false
 	-- Each in its own tab, not a split of the board's tab, so it shows in the tab list.
 	for _, item in items do
 		if type(item) == "table" and type(item.prompt) == "string" and type(item.issueId) == "string" then
@@ -616,10 +1003,13 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 				cx:toast("error", "Could not start omp", tostring(pane))
 				break
 			end
-			map[item.issueId], started = pane, true
+			map[item.issueId] = { pane = pane, cwd = if cwd ~= "~" then cwd else nil, started = true }
+			table.insert(opened, pane)
+			auto = auto or item.auto == true
 		end
 	end
-	if started then
+	if #opened > 0 then
+		place(cx, opened, auto, prev)
 		link(cx, map)
 	end
 end)
