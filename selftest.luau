@@ -298,6 +298,7 @@ local cases: { { name: string, fn: () -> () } } = {
 					at = s or at
 				end
 				check(find(p, "skill://domain-modeling") ~= nil, i .. ": skill://domain-modeling")
+				check(find(p, "ultrathink") == nil, i .. ": no ultrathink (it lifts a chat on auto thinking to max)")
 				local tail = 'or "Nothing needs you."'
 				check(string.sub(p, -#tail) == tail, i .. ": ends with what still needs me")
 				if multi then

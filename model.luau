@@ -578,7 +578,7 @@ local function brief(entries: { StartEntry }): string
 
 ## 1. Plan
 
-- ultrathink and read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
+- Read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
 - The issue's `## Decisions` section, if it has one, is settled: plan on it and never ask about it again. Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
 - Look check: yes when the deliverable is mainly how a page looks or feels. Then ask no taste questions; plan up to 3 variants.
 - {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet. If it adds a migration, put its SQL in the plan: approving the plan approves writing and applying it. If the team has a `db` label, add it to the issue(s) now, so no other migration starts beside this one.
