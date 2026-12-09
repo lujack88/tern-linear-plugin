@@ -347,7 +347,8 @@ identifier, title, URL, State, priority, assignee, labels and description
 Then four steps:
 
 1. **Plan**: omp thinks it through, reads the relevant code and loads
-   skill://domain-modeling. It asks you at most 5 questions, only on product
+   skill://domain-modeling. It takes the issue's `## Decisions` section as
+   settled and never asks about it. It asks you at most 5 questions, only on product
    scope, hard-to-reverse choices or where no safe default exists, and lists
    its other decisions as defaults in the plan. It decides whether a look
    check (up to 3 visual
@@ -396,7 +397,7 @@ and runs in the board pane's directory, else your home.
 **Start** on the Tasks View's card starts the same chat, plus the picked
 model (`--model`) and thinking level (`--thinking`), in the picked folder (else
 the board pane's directory, else your home). A picked folder goes to the front
-of the recent folders (up to 8). Every other Start (a row, the menu, the bulk
+of the team's recent folders (up to 8; each team keeps its own). Every other Start (a row, the menu, the bulk
 bar) uses no picks.
 
 `✕` (or `Delete` pressed twice) cancels an issue: it moves to the team's
@@ -445,13 +446,25 @@ stays after a Status, Priority or Assignee change, as in Linear.
 
 The Board can start a chat for an issue without a click. An issue qualifies
 when it has the label `agent` (any case), sits in an unstarted State such as
-Todo, and is assigned to you. Auto-start is off by default.
+Todo, is assigned to you, and is ready. Auto-start is off by default.
+
+**Ready** means the description has an acceptance checklist (`- [ ]` items) and
+no open question: no "TBD", and no line outside the checklist that starts with
+Confirm, Fill in or Decide. An issue that isn't ready gets a toast saying why
+(`FIX-12 not auto-started · open question: Fill in the contact address`) and
+waits until it is edited in Linear. **▷ Start** never checks.
+
+**Lanes**: a `db` label and every `area:` label (`area:waitlist`,
+`area:payments`, any case) are lanes. An issue waits while another issue in one
+of its lanes has an open chat, and two issues of one lane never start together:
+one migration at a time, one chat per area.
 
 The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots), or
 `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
-against the slots. Each issue auto-starts at most once; **▷ Start** still works.
+against the slots, unless CI watch saw its PR merged or closed. Each issue
+auto-starts at most once; **▷ Start** still works.
 
 The budget gate reads `omp usage`, at most every 5 minutes. No new chat starts
 while Claude's 5-hour or 7-day window is at 80% or more, or when usage can't be
@@ -459,8 +472,9 @@ read.
 
 Auto-start runs only while a Board is open, after each sync. The chat starts
 exactly as **▷ Start** does: its own tab, plan review and advisor, so it stops
-only at an escalated plan and the hard stops. It runs in the project folder: the most recent
-Start folder, else a linked chat's folder, else the board's folder.
+only at an escalated plan and the hard stops. It runs in the team's project
+folder: its most recent Start folder, else the folder of a chat linked to one of
+its issues, else the board's folder.
 
 ## CI watch
 
@@ -473,9 +487,13 @@ minutes. While the chat is **Working** or **Needs you** it stays out.
   names and the `gh run view <id> --log-failed` command, without switching to
   it. Once per failing commit, at most 2 rounds per issue; then the issue shows
   **Blocked · CI red after 2 rounds**.
+- Only checks a person must pass failed (`platform-guard`, or a run GitHub
+  holds for approval): the issue shows **Blocked · needs you: platform-guard on
+  #129** at once, and the chat gets no message.
 - Failing checks, chat closed: **Blocked · chat closed with red CI**.
 - Passing checks, or the PR merged or closed, clear it. A manual Start clears it
-  too.
+  too. A chat whose PR is merged or closed stops counting against the
+  auto-start slots.
 
 The Board never restarts a chat.
 

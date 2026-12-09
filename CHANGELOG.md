@@ -2,6 +2,12 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+- Auto-start checks an issue before its chat opens: the description needs an
+  acceptance checklist (`- [ ]`) and no open question (a "TBD", or a line that
+  starts with Confirm, Fill in or Decide outside the checklist). An issue that
+  fails waits, with a toast saying why, until it is edited.
+- Auto-start lanes: two issues that share a `db` label or an `area:` label
+  (such as `area:waitlist`) never run at once.
 ### Changed
 
 - Plans no longer wait for you. A `task` subagent reviews each plan against the
@@ -11,6 +17,15 @@ Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest firs
 - Chats start with omp's advisor (`omp --advisor`): it reviews each finished
   run against the approved plan, and only its blockers wake a finished chat. A
   repo's `WATCHDOG.yml` sets what it watches for.
+- The plan step takes an issue's `## Decisions` section (written by the
+  linear-ticket-drafter skill) as settled and never asks about it again.
+- CI watch tells a check only a person can pass (`platform-guard`, or a run
+  GitHub holds for approval) from a code failure: the issue shows **Blocked ·
+  needs you: … on #N** and the chat gets no message.
+- A linked chat whose PR is merged or closed no longer holds an auto-start slot.
+- Recent Project folders are kept per team, so auto-start and CI watch run in
+  that team's repository. Pick the Project once on a Tasks View card after
+  updating; the old shared list is no longer read.
 
 ## 0.10.0 — 2026-11-13 (#9)
 

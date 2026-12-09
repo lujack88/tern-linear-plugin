@@ -628,10 +628,55 @@ local cases: { { name: string, fn: () -> () } } = {
 				opted(6, "todo", { assignee = "me" }),
 				opted(7, "todo", { assignee = "me", priority = 1 }),
 			}, STATES, {})
-			local got = ids(Model.autoCandidates(cols, "me", { i5 = 1700000000 }, { i6 = "working", i7 = "exited" }), "identifier")
+			local got = ids(Model.autoCandidates(cols, "me", { i5 = 1700000000 }, { i6 = "working", i7 = "exited" }, {}), "identifier")
 			check(got == "ENG-7,ENG-1", "candidates " .. got)
-			check(#Model.autoCandidates(cols, nil, {}, {}) == 0, "nil viewerId")
-			check(ids(Model.autoCandidates(cols, "me", {}, { i6 = "idle" }), "identifier") == "ENG-7,ENG-1,ENG-5", "idle chat holds its Issue")
+			check(#Model.autoCandidates(cols, nil, {}, {}, {}) == 0, "nil viewerId")
+			check(ids(Model.autoCandidates(cols, "me", {}, { i6 = "idle" }, {}), "identifier") == "ENG-7,ENG-1,ENG-5", "idle chat holds its Issue")
+			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2026-01-01T00:00:00.000Z" }), "identifier") == "ENG-1,ENG-5,ENG-6", "skipped until it changes")
+			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2025-12-31T00:00:00.000Z" }), "identifier") == "ENG-7,ENG-1,ENG-5,ENG-6", "changed since skipped")
+		end,
+	},
+	{
+		name = "auto-start lanes",
+		fn = function()
+			local function opted(n: number, stateId: string, labels: { string }): any
+				local x = issue(n, stateId, { assignee = "me" })
+				local nodes = { { name = "agent" } }
+				for _, l in labels do
+					table.insert(nodes, { name = l })
+				end
+				x.labels = { nodes = nodes }
+				return x
+			end
+			check(table.concat(Model.lanes(opted(1, "todo", { "Area:Waitlist", "DB", "Bug", "area:" })), ",") == "area:waitlist,db", "lanes")
+			local cols = Model.columns({
+				opted(1, "prog", { "area:waitlist" }),
+				opted(2, "todo", { "area:waitlist" }),
+				opted(3, "todo", { "db" }),
+				opted(4, "todo", { "db", "area:payments" }),
+				opted(5, "todo", { "area:payments" }),
+				opted(6, "todo", {}),
+			}, STATES, {})
+			local got = ids(Model.autoCandidates(cols, "me", {}, { i1 = "working" }, {}), "identifier")
+			check(got == "ENG-3,ENG-5,ENG-6", "an open chat holds its lane; one db at a time: " .. got)
+			got = ids(Model.autoCandidates(cols, "me", {}, { i1 = "exited" }, {}), "identifier")
+			check(got == "ENG-2,ENG-3,ENG-5,ENG-6", "an exited chat frees its lane: " .. got)
+		end,
+	},
+	{
+		name = "notReady",
+		fn = function()
+			local NO_LIST = "no acceptance checklist (- [ ] items)"
+			check(Model.notReady("## Acceptance criteria\n\n- [ ] Blank email shows an error.\n- [x] Done already") == nil, "ready")
+			check(Model.notReady("Make it nicer.") == NO_LIST and Model.notReady("") == NO_LIST, "no checklist")
+			local fix111 = "## Before it goes live\n\n* Fill in the contact address. Fixit has none on file.\n* Confirm what the postcode is for.\n\n"
+				.. "## Acceptance criteria\n\n- [ ] `/terms` and `/privacy` show the final documents."
+			check(Model.notReady(fix111) == "open question: Fill in the contact address. Fixit has none on file.", "FIX-111: " .. tostring(Model.notReady(fix111)))
+			check(Model.notReady("- [ ] Shows the price\n\nPrice: TBD") == "open question: Price: TBD", "TBD")
+			check(Model.notReady("1. Decide the copy\n- [ ] x") == "open question: Decide the copy", "numbered")
+			check(Model.notReady("- [ ] Confirm button books the job\n- [ ] Confirmation email arrives\nThe confirmed state stays.") == nil, "confirm in the checklist or mid-line")
+			local long = Model.notReady("Confirm " .. string.rep("x", 80) .. "\n- [ ] a") :: string
+			check(#long < 80 and string.sub(long, -3) == "…", "long question cut: " .. long)
 		end,
 	},
 	{
@@ -673,7 +718,7 @@ local cases: { { name: string, fn: () -> () } } = {
 				.. '{"__typename":"StatusContext","context":"Vercel","state":"SUCCESS","targetUrl":"x"}]}'
 			local pr = Model.prStatus(sample) :: Model.Pr
 			check(pr ~= nil and pr.number == 103 and pr.state == "OPEN" and pr.sha == "01b3d57", "fields")
-			check(pr.ci == "pending" and table.concat(pr.failed, ",") == "platform-guard" and pr.runId == "42346208184", "sample: " .. tostring(pr.ci))
+			check(pr.ci == "pending" and #pr.failed == 0 and table.concat(pr.gated, ",") == "platform-guard" and pr.runId == nil, "sample: " .. tostring(pr.ci))
 			local function rollup(entries: string): Model.Pr
 				return Model.prStatus('{"number":1,"url":"u","state":"OPEN","headRefOid":"s","statusCheckRollup":[' .. entries .. "]}") :: Model.Pr
 			end
@@ -685,6 +730,12 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(err.ci == "red" and err.failed[1] == "Vercel", "StatusContext ERROR")
 			check(rollup('{"__typename":"StatusContext","context":"V","state":"EXPECTED"}').ci == "pending", "StatusContext EXPECTED")
 			check(rollup("").ci == "none" and #rollup("").failed == 0, "empty rollup")
+			local guard = '{"__typename":"CheckRun","name":"platform-guard","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/7/job/8"}'
+			local gated = rollup(ok .. "," .. guard)
+			check(gated.ci == "gated" and #gated.failed == 0 and gated.gated[1] == "platform-guard" and gated.runId == nil, "human check only")
+			local both = rollup(guard .. ',{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/9/job/1"}')
+			check(both.ci == "red" and table.concat(both.failed, ",") == "e2e" and both.gated[1] == "platform-guard" and both.runId == "9", "code failure wins, runId from it")
+			check(rollup('{"__typename":"CheckRun","name":"deploy","status":"COMPLETED","conclusion":"ACTION_REQUIRED"}').ci == "gated", "ACTION_REQUIRED waits for a person")
 			check((Model.prStatus('{"number":2,"state":"MERGED"}') :: Model.Pr).ci == "none", "missing rollup")
 			check(Model.prStatus("no pull requests found") == nil and Model.prStatus(nil) == nil and Model.prStatus('{"url":"x"}') == nil, "not a PR")
 		end,
@@ -693,7 +744,7 @@ local cases: { { name: string, fn: () -> () } } = {
 		name = "ciStep",
 		fn = function()
 			local function pr(st: string, ci: string, sha: string): Model.Pr
-				return { number = 103, url = "u", state = st, sha = sha, ci = ci, failed = { "platform-guard" }, runId = nil }
+				return { number = 103, url = "u", state = st, sha = sha, ci = ci, failed = { "ci" }, gated = {}, runId = nil }
 			end
 			local e: Model.CiEntry = { rounds = 1, sha = "a" }
 			local function is(s: Model.CiStep, action: string, entry: Model.CiEntry?): boolean
@@ -720,12 +771,20 @@ local cases: { { name: string, fn: () -> () } } = {
 			s = Model.ciStep({ rounds = 2, sha = "b" }, pr("OPEN", "red", "c"), "idle", 2)
 			ent = s.entry :: Model.CiEntry
 			check(s.action == "block" and s.reason == "CI red after 2 rounds" and ent.rounds == 2 and ent.sha == "c" and ent.blocked == s.reason, "round limit")
+			local g: Model.Pr = { number = 129, url = "u", state = "OPEN", sha = "g1", ci = "gated", failed = {}, gated = { "platform-guard" }, runId = nil }
+			s = Model.ciStep(e, g, "idle", 2)
+			ent = s.entry :: Model.CiEntry
+			check(s.action == "block" and s.reason == "needs you: platform-guard on #129" and ent.rounds == 1 and ent.sha == "a" and ent.gate == "g1" and ent.blocked == s.reason, "human check blocks, no round used")
+			check(Model.ciStep(ent, g, "idle", 2).action == "none" and Model.ciStep(nil, g, "working", 2).action == "none", "once per commit; busy chat")
+			local red: Model.Pr = { number = 129, url = "u", state = "OPEN", sha = "g1", ci = "red", failed = { "e2e" }, gated = { "platform-guard" }, runId = nil }
+			s = Model.ciStep(ent, red, "idle", 2)
+			check(s.action == "send" and (s.entry :: Model.CiEntry).rounds == 2 and (s.entry :: Model.CiEntry).sha == "g1", "a code failure on that commit still goes to the chat")
 		end,
 	},
 	{
 		name = "ciPrompt and blockedLine",
 		fn = function()
-			local pr: Model.Pr = { number = 103, url = "u", state = "OPEN", sha = "s", ci = "red", failed = { "platform-guard", "ci" }, runId = "42346208184" }
+			local pr: Model.Pr = { number = 103, url = "u", state = "OPEN", sha = "s", ci = "red", failed = { "platform-guard", "ci" }, gated = {}, runId = "42346208184" }
 			local want = "PR #103 for FIX-12 has failing checks: platform-guard, ci (round 1 of 2).\n\n"
 				.. "Run `gh run view 42346208184 --log-failed` to see why, fix it in the same worktree, push, and wait for the checks. The hard stops still apply."
 			check(Model.ciPrompt("FIX-12", pr, 1, 2) == want, "with runId:\n" .. Model.ciPrompt("FIX-12", pr, 1, 2))

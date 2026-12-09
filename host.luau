@@ -118,6 +118,8 @@ type State = {
 	-- The CI watch: the last PR read per Issue id, and kv `linear-todo.ci`.
 	ciAt: { [string]: number },
 	ci: { [string]: Model.CiEntry },
+	-- Issues whose PR the CI watch last saw merged or closed: their chats hold no auto-start slot.
+	prDone: { [string]: boolean },
 }
 
 local function nowSec(): number
@@ -270,7 +272,13 @@ local function taskOrder(state: State): { any }
 	return out
 end
 
--- The project folders, most likely first: recent Start folders, the linked chats' folders, the board's own.
+-- kv key of this board's team's recent Start folders (the Tasks View card's Project picks).
+local function foldersKey(state: State): string
+	return "linear-todo.folders." .. (state.teamId or "")
+end
+
+-- The project folders, most likely first: this team's recent Start folders, the folders of chats
+-- linked to this board's issues, the board's own.
 local function projectFolders(state: State): { string }
 	local out: { string } = {}
 	local function add(f: any)
@@ -278,22 +286,26 @@ local function projectFolders(state: State): { string }
 			table.insert(out, f)
 		end
 	end
-	local saved = kvGet("linear-todo.folders")
+	local saved = kvGet(foldersKey(state))
 	for _, f in (if type(saved) == "table" then saved else {}) do
 		add(f)
 	end
-	for _, a in state.agents do
-		add(a.cwd)
+	for id, a in state.agents do
+		if find(state, id) then
+			add(a.cwd)
+		end
 	end
 	add(state.cx.cwd)
 	return out
 end
 
--- Issue id → its linked chat's agent state.
+-- Issue id → its linked chat's agent state, leaving out chats whose PR is merged or closed.
 local function linkedStates(state: State): { [string]: string }
 	local out: { [string]: string } = {}
 	for id, a in state.agents do
-		out[id] = a.state
+		if not state.prDone[id] then
+			out[id] = a.state
+		end
 	end
 	return out
 end
@@ -636,7 +648,7 @@ local function ctxOf(state: State): Create.Ctx
 	local s = setupOf()
 	-- The card's folder choices: the ones Start used (most recent first), then the board's own folder.
 	local folders: { string } = {}
-	local saved = kvGet("linear-todo.folders")
+	local saved = kvGet(foldersKey(state))
 	local list: { any } = if type(saved) == "table" then saved else {}
 	for _, f in list do
 		if type(f) == "string" and #folders < 8 then
@@ -996,9 +1008,45 @@ local function describe(state: State, ids: { string }, name: string, doing: (wha
 	end
 end
 
+-- A fresh copy of kv table `key` ({} when unset): stored tables may be read-only.
+local function kvCopy(key: string): { [string]: any }
+	local out: { [string]: any } = {}
+	local stored = kvGet(key)
+	for k, v in (if type(stored) == "table" then stored else {}) do
+		out[k] = v
+	end
+	return out
+end
+
+-- Auto-start only: the entries ready for an unattended chat (Model.notReady). A not-ready Issue
+-- waits in kv `linear-todo.autoSkipped` until its `updatedAt` changes; one whose description
+-- didn't load is tried again on a later sync.
+local function readyOnly(state: State, entries: { Model.StartEntry }): { Model.StartEntry }
+	local out: { Model.StartEntry } = {}
+	local started, skipped = kvCopy("linear-todo.autoStarted"), kvCopy("linear-todo.autoSkipped")
+	for _, e in entries do
+		local desc = e.description
+		local why = if desc then Model.notReady(desc) else nil
+		if desc and not why then
+			table.insert(out, e)
+		else
+			started[e.issue.id] = nil
+			if why then
+				skipped[e.issue.id] = e.issue.updatedAt
+				state.cx:toast("info", e.issue.identifier .. " not auto-started", why)
+			end
+		end
+	end
+	if #out < #entries then
+		kvSet("linear-todo.autoStarted", started)
+		kvSet("linear-todo.autoSkipped", skipped)
+	end
+	return out
+end
+
 -- Hands issues `ids` to the window half, which opens one omp chat per issue (Model.START_TITLE)
 -- with the card's model, thinking level and folder when `opts` gives them. A manual Start (not
--- `auto`) gives the Issues a fresh CI watch.
+-- `auto`) gives the Issues a fresh CI watch; an auto-start starts only the ready ones.
 local function startAgent(state: State, ids: { string }, opts: { model: string?, thinking: string?, cwd: string? }?, auto: boolean?)
 	if not auto then
 		for _, id in ids do
@@ -1008,8 +1056,15 @@ local function startAgent(state: State, ids: { string }, opts: { model: string?,
 		end
 	end
 	describe(state, ids, "Start", function(what)
-		return "Starting " .. what .. (if #ids > 1 then " in separate omp chats…" else " in omp…")
+		return (if auto then "Auto-start: checking " .. what .. "…" elseif #ids > 1 then "Starting " .. what .. " in separate omp chats…" else "Starting " .. what .. " in omp…")
 	end, function(entries)
+		if auto then
+			entries = readyOnly(state, entries)
+			if #entries == 0 then
+				state.cx:render()
+				return
+			end
+		end
 		kvSet("linear-todo.start", Model.startPrompts(entries, opts))
 		state.starting = true
 		state.cx:render()
@@ -1028,14 +1083,9 @@ autoTick = function(state: State)
 	if free <= 0 then
 		return
 	end
-	-- Copied key by key: stored tables may be read-only.
-	local started: { [string]: any } = {}
-	local stored = kvGet("linear-todo.autoStarted")
-	for id, t in (if type(stored) == "table" then stored else {}) do
-		started[id] = t
-	end
+	local started = kvCopy("linear-todo.autoStarted")
 	-- No opts: auto-start ignores the Mine filter.
-	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked)
+	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked, kvCopy("linear-todo.autoSkipped"))
 	if #cands == 0 then
 		return
 	end
@@ -1101,6 +1151,11 @@ ciTick = function(state: State)
 					return
 				end
 				local pr = if res.status == 0 then Model.prStatus(res.stdout) else nil
+				local done = pr ~= nil and (pr.state == "MERGED" or pr.state == "CLOSED")
+				if (state.prDone[id] == true) ~= done then
+					state.prDone[id] = if done then true else nil
+					state.cx:render()
+				end
 				local agent = state.agents[id]
 				local step = Model.ciStep(state.ci[id], pr, agent and agent.state, Model.CI_ROUNDS)
 				local entry = step.entry
@@ -1295,13 +1350,13 @@ runDetail = function(state: State, dt: Detail.Detail, intent: Detail.Intent)
 		if cwd then
 			-- The card's folder list: the most recent first, at most 8.
 			local folders = { cwd }
-			local saved = kvGet("linear-todo.folders")
+			local saved = kvGet(foldersKey(state))
 			for _, f in (if type(saved) == "table" then saved else {}) do
 				if type(f) == "string" and f ~= cwd and #folders < 8 then
 					table.insert(folders, f)
 				end
 			end
-			kvSet("linear-todo.folders", folders)
+			kvSet(foldersKey(state), folders)
 		end
 	elseif intent == "pane" then
 		local a = state.agents[dt.id]
@@ -3245,6 +3300,7 @@ tern.block.define("board", {
 			budgetLoading = false,
 			ciAt = {},
 			ci = {},
+			prDone = {},
 		}
 		-- Copied key by key: stored tables may be read-only.
 		local folded = kvGet("linear-todo.folded")

@@ -562,7 +562,7 @@ local function brief(entries: { StartEntry }): string
 ## 1. Plan
 
 - ultrathink and read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
-- Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
+- The issue's `## Decisions` section, if it has one, is settled: plan on it and never ask about it again. Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
 - Look check: yes when the deliverable is mainly how a page looks or feels. Then ask no taste questions; plan up to 3 variants.
 - {plan} Write it to `{planFile}` (only that file; never PLAN.md), with skill://show-me's shapes (call trees, component trees, Mermaid, diffs) inside it. Implement nothing yet.
 - Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ESCALATE (one-line reason). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It must ESCALATE when the plan changes migrations, auth, payments, RLS, security-definer SQL or dependencies, touches >15 files, or the issue is too ambiguous to plan safely.
@@ -920,6 +920,9 @@ end
 -- Auto-start --------------------------------------------------------------------
 
 M.AUTO_LABEL = "agent"
+-- Labels that make a lane: `db`, and every label that starts with `area:` (case-insensitive).
+M.DB_LABEL = "db"
+M.AREA_PREFIX = "area:"
 M.AUTO_MAX = 3
 M.AUTO_DEFAULT_MAX = 2
 M.BUDGET_LIMIT = 0.8
@@ -950,7 +953,8 @@ function M.hasLabel(issue: any, name: string): boolean
 	return false
 end
 
--- `linked`: Issue id → its linked chat's agent state; every chat not exited holds a slot.
+-- `linked`: Issue id → its linked chat's agent state; every chat not exited holds a slot (the host
+-- leaves out chats whose PR is merged or closed).
 function M.busySlots(linked: { [string]: string }): number
 	local n = 0
 	for _, s in linked do
@@ -961,11 +965,37 @@ function M.busySlots(linked: { [string]: string }): number
 	return n
 end
 
--- Opted-in Issues that may auto-start now, in List order (M.list).
-function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [string]: any }, linked: { [string]: string }): { any }
+-- The lanes `issue` runs in (lower case): its `db` label and its `area:` labels.
+function M.lanes(issue: any): { string }
+	local out: { string } = {}
+	local l = issue.labels
+	for _, n in (if type(l) == "table" and type(l.nodes) == "table" then l.nodes else {}) do
+		local name = if type(n) == "table" and type(n.name) == "string" then string.lower(n.name) else ""
+		if name == M.DB_LABEL or (#name > #M.AREA_PREFIX and string.sub(name, 1, #M.AREA_PREFIX) == M.AREA_PREFIX) then
+			table.insert(out, name)
+		end
+	end
+	return out
+end
+
+-- Opted-in Issues that may auto-start now, in List order (M.list). `skipped`: Issue id → the
+-- `updatedAt` it had when it was found not ready; it waits until the Issue changes. An Issue whose
+-- lane is held by an Issue with an open chat, or by an earlier candidate, waits too.
+function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [string]: any }, linked: { [string]: string }, skipped: { [string]: any }): { any }
 	local out: { any } = {}
 	if viewerId == nil then
 		return out
+	end
+	local held: { [string]: boolean } = {}
+	for _, col in cols do
+		for _, issue in col.issues do
+			local chat = linked[issue.id]
+			if chat ~= nil and chat ~= "exited" then
+				for _, lane in M.lanes(issue) do
+					held[lane] = true
+				end
+			end
+		end
 	end
 	for _, col in cols do
 		if col.state.type ~= "unstarted" then
@@ -975,12 +1005,41 @@ function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [strin
 			local a = issue.assignee
 			local chat = linked[issue.id]
 			if type(a) == "table" and a.id == viewerId and M.hasLabel(issue, M.AUTO_LABEL)
-				and started[issue.id] == nil and (chat == nil or chat == "exited") then
-				table.insert(out, issue)
+				and started[issue.id] == nil and (chat == nil or chat == "exited")
+				and (skipped[issue.id] == nil or skipped[issue.id] ~= issue.updatedAt) then
+				local lanes = M.lanes(issue)
+				local free = true
+				for _, lane in lanes do
+					free = free and not held[lane]
+				end
+				if free then
+					for _, lane in lanes do
+						held[lane] = true
+					end
+					table.insert(out, issue)
+				end
 			end
 		end
 	end
 	return out
+end
+
+-- Why `description` isn't ready for an unattended chat, or nil when it is. Ready means an acceptance
+-- checklist (`- [ ]` items) and no open question: no "TBD", and no line outside the checklist that
+-- starts with Confirm, Fill in or Decide.
+function M.notReady(description: string): string?
+	local checklist = false
+	for line in string.gmatch(description .. "\n", "([^\n]*)\n") do
+		local item = string.match(line, "^%s*[-*+]%s+%[[ xX]%]%s+%S")
+		checklist = checklist or item ~= nil
+		local text = string.match((string.gsub(line, "^[%s%-%*%+>#%d%.%)]*", "")), "^(.-)%s*$") or ""
+		local lower = string.lower(text)
+		if string.find(line, "%f[%w]TBD%f[%W]")
+			or (item == nil and (string.find(lower, "^confirm%f[%W]") or string.find(lower, "^fill in%f[%W]") or string.find(lower, "^decide%f[%W]"))) then
+			return "open question: " .. (if #text > 60 then string.sub(text, 1, 57) .. "…" else text)
+		end
+	end
+	return if checklist then nil else "no acceptance checklist (- [ ] items)"
 end
 
 export type Budget = { blocked: boolean, reason: string?, used: number? }
@@ -1020,7 +1079,11 @@ end
 
 -- CI watch ----------------------------------------------------------------------
 
-export type Pr = { number: number, url: string, state: string, sha: string, ci: string, failed: { string }, runId: string? }
+export type Pr = { number: number, url: string, state: string, sha: string, ci: string, failed: { string }, gated: { string }, runId: string? }
+
+-- Checks only a person can turn green (an approval, not a code fix). A run GitHub holds for
+-- approval (ACTION_REQUIRED) counts too.
+M.HUMAN_CHECKS = { ["platform-guard"] = true }
 
 local RED_RUN = { FAILURE = true, TIMED_OUT = true, CANCELLED = true, ACTION_REQUIRED = true, STARTUP_FAILURE = true }
 
@@ -1029,6 +1092,7 @@ local function str(v: any): string
 end
 
 -- `gh pr view <branch> --json number,url,state,headRefOid,statusCheckRollup`; nil when not a PR.
+-- `ci` is pending, red (a check the chat can fix failed), gated (only human checks failed), green or none.
 function M.prStatus(stdout: string?): Pr?
 	local ok, data = pcall(tern.json.decode, stdout or "")
 	if not ok or type(data) ~= "table" or type(data.number) ~= "number" then
@@ -1036,13 +1100,13 @@ function M.prStatus(stdout: string?): Pr?
 	end
 	local rollup = listOf(data.statusCheckRollup)
 	local pending, red = false, false
-	local failed: { string } = {}
+	local failed: { string }, gated: { string } = {}, {}
 	local runId: string? = nil
 	for _, c in rollup do
 		if type(c) ~= "table" then
 			continue
 		end
-		local bad, name = false, ""
+		local bad, name, run = false, "", nil
 		if c.__typename == "StatusContext" then
 			local s = str(c.state)
 			pending = pending or s == "PENDING" or s == "EXPECTED"
@@ -1051,33 +1115,45 @@ function M.prStatus(stdout: string?): Pr?
 			pending = true
 		else
 			bad, name = RED_RUN[str(c.conclusion)] == true, str(c.name)
-			if bad and runId == nil then
-				runId = string.match(str(c.detailsUrl), "/actions/runs/(%d+)")
-			end
+			run = string.match(str(c.detailsUrl), "/actions/runs/(%d+)")
 		end
 		if bad then
-			red = true
-			if not table.find(failed, name) then
-				table.insert(failed, name)
+			local human = M.HUMAN_CHECKS[name] == true or str(c.conclusion) == "ACTION_REQUIRED"
+			local list = if human then gated else failed
+			if not table.find(list, name) then
+				table.insert(list, name)
+			end
+			if not human then
+				red = true
+				runId = runId or run
 			end
 		end
 	end
-	local ci = if pending then "pending" elseif red then "red" elseif #rollup > 0 then "green" else "none"
-	return { number = data.number, url = str(data.url), state = str(data.state), sha = str(data.headRefOid), ci = ci, failed = failed, runId = runId }
+	local ci = if pending then "pending" elseif red then "red" elseif #gated > 0 then "gated" elseif #rollup > 0 then "green" else "none"
+	return { number = data.number, url = str(data.url), state = str(data.state), sha = str(data.headRefOid), ci = ci, failed = failed, gated = gated, runId = runId }
 end
 
-export type CiEntry = { rounds: number, sha: string?, blocked: string? }
+-- `sha`: the commit the last CI message went out for; `gate`: the commit last blocked on human checks.
+export type CiEntry = { rounds: number, sha: string?, gate: string?, blocked: string? }
 export type CiStep = { action: string, entry: CiEntry?, reason: string? }
 
 -- What the CI watch does with one linked Issue's PR; `entry` is the record to store (nil deletes it).
+-- Failed human checks block the Issue at once and never go to the chat.
 function M.ciStep(entry: CiEntry?, pr: Pr?, agentState: string?, maxRounds: number): CiStep
 	if pr == nil then
 		return { action = "none", entry = entry }
 	elseif pr.state == "MERGED" or pr.state == "CLOSED" or pr.ci == "green" then
 		return { action = if entry ~= nil then "clear" else "none", entry = nil }
-	elseif agentState == "working" or agentState == "waiting_input" or pr.ci ~= "red" then
+	elseif agentState == "working" or agentState == "waiting_input" then
 		return { action = "none", entry = entry }
-	elseif entry and entry.sha == pr.sha then
+	elseif pr.ci == "gated" then
+		local reason = "needs you: " .. table.concat(pr.gated, ", ") .. " on #" .. pr.number
+		if entry and entry.gate == pr.sha and entry.blocked == reason then
+			return { action = "none", entry = entry }
+		end
+		local e: CiEntry = { rounds = if entry then entry.rounds or 0 else 0, sha = entry and entry.sha, gate = pr.sha, blocked = reason }
+		return { action = "block", reason = reason, entry = e }
+	elseif pr.ci ~= "red" or (entry and entry.sha == pr.sha) then
 		return { action = "none", entry = entry }
 	end
 	local rounds = if entry then entry.rounds or 0 else 0
