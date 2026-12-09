@@ -15,6 +15,12 @@ Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest firs
   fails waits, with a toast saying why, until it is edited.
 - Auto-start lanes: two issues that share a `db` label or an `area:` label
   (such as `area:waitlist`) never run at once.
+- Auto-start skips an issue blocked by an open issue (toast once, checked again
+  every 10 minutes), and starts nothing until the team has a project folder
+  (chip `Auto · no folder`) instead of falling back to the board's folder.
+- The brief: a fifth hard stop for anything the repo's AGENTS.md says to ask;
+  the plan review escalates platform-file changes too; a plan that adds a
+  migration puts the team's `db` label on its issue.
 
 ### Changed
 

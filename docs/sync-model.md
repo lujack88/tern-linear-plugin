@@ -115,7 +115,7 @@ halves.
 | `linear-todo.links` | `{[issueId] = pane}`: the chat each Start or Send to chat used; written by the window half only. |
 | `linear-todo.folders.<teamId>` | The team's recent Project folders picked on the Tasks View card, most recent first, at most 8. Auto-start and CI watch run in the first. |
 | `linear-todo.autoStarted` | `{[issueId] = epoch}`: issues auto-start has handed over (each starts at most once). |
-| `linear-todo.autoSkipped` | `{[issueId] = updatedAt}`: issues auto-start found not ready; they wait until `updatedAt` changes. |
+| `linear-todo.autoSkipped` | `{[issueId] = updatedAt}` for issues auto-start found not ready (they wait until `updatedAt` changes), or `{[issueId] = epoch}` for blocked ones (checked again after that time). |
 | `linear-todo.interval` | Poll interval in seconds; 60 when unset or below 30. |
 | `linear-todo.selftest` | `"ok"` or the last self-test failure. |
 

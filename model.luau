@@ -525,8 +525,22 @@ function M.cleanRewrite(out: string): string?
 	return if s == "" then nil else s
 end
 
--- One issue of a multi-issue message; `description` nil means it could not be loaded.
-export type StartEntry = { issue: any, title: string, stateName: string?, description: string? }
+-- One issue of a multi-issue message; `description` nil means it could not be loaded. `blockers`: the
+-- identifiers of open issues blocking it (Model.openBlockers), when its detail loaded.
+export type StartEntry = { issue: any, title: string, stateName: string?, description: string?, blockers: { string }? }
+
+-- The identifiers of the open issues that block an issue, from Linear.detail's `related` list.
+function M.openBlockers(related: any): { string }
+	local out: { string } = {}
+	for _, r in (if type(related) == "table" then related else {}) do
+		local other = if type(r) == "table" and r.inverse and r.type == "blocks" then r.issue else nil
+		local st = if type(other) == "table" and type(other.state) == "table" then other.state.type else nil
+		if other and st ~= "completed" and st ~= "canceled" and st ~= "duplicate" then
+			table.insert(out, tostring(other.identifier))
+		end
+	end
+	return out
+end
 
 -- The workflow closing every Start and Send to chat message: for one issue, or (2+ entries) one plan over all.
 local function brief(entries: { StartEntry }): string
@@ -558,14 +572,15 @@ local function brief(entries: { StartEntry }): string
 2. The look check, if the plan has one.
 3. Before merge, if migrations, auth, payments, RLS or security-definer SQL changed; >15 files or >500 lines; you could not QA the changed behavior; or a reviewer asks for human QA. Say why.
 4. Whenever the work grows much larger or riskier than planned, or an advisor `blocker` names a risk or scope problem.
+5. Anything the repo's AGENTS.md says to ask me (such as a dependency, a platform file, a migration, a big feature's preview, or the first real email, SMS or payment).
 
 ## 1. Plan
 
 - ultrathink and read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
 - The issue's `## Decisions` section, if it has one, is settled: plan on it and never ask about it again. Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
 - Look check: yes when the deliverable is mainly how a page looks or feels. Then ask no taste questions; plan up to 3 variants.
-- {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet.
-- Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ESCALATE (one-line reason). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It must ESCALATE when the plan changes migrations, auth, payments, RLS, security-definer SQL or dependencies, touches >15 files, or the issue is too ambiguous to plan safely.
+- {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet. If it adds a migration and the team has a `db` label, add that label to the issue(s) now, so no other migration starts beside this one.
+- Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ESCALATE (one-line reason). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It must ESCALATE when the plan changes migrations, auth, payments, RLS, security-definer SQL, dependencies or platform files (build, hosting, CI or lint config), touches >15 files, or the issue is too ambiguous to plan safely.
 - APPROVE: continue to Build. REVISE: fix the plan and review again, at most 2 rounds; still not approved, escalate. ESCALATE: open the plan with the `plannotator` tool (action annotate), say why in one line, and end your turn: my decision comes back as a message; revise and reopen until I approve. Either way, after approval write the domain-modeling docs (ADRs, glossary).
 - An advisor may add `<advisory>` notes while you work: the plan is approved, so weigh them against it; fix real bugs and AGENTS.md violations, and treat a `blocker` about risk or scope as stop 4.
 
@@ -979,7 +994,8 @@ function M.lanes(issue: any): { string }
 end
 
 -- Opted-in Issues that may auto-start now, in List order (M.list). `skipped`: Issue id → the
--- `updatedAt` it had when it was found not ready; it waits until the Issue changes. An Issue whose
+-- `updatedAt` it had when it was found not ready (it waits until the Issue changes), or any other
+-- value while it waits on a blocker (the host drops that entry when the wait is over). An Issue whose
 -- lane is held by an Issue with an open chat, or by an earlier candidate, waits too.
 function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [string]: any }, linked: { [string]: string }, skipped: { [string]: any }): { any }
 	local out: { any } = {}
@@ -1006,7 +1022,7 @@ function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [strin
 			local chat = linked[issue.id]
 			if type(a) == "table" and a.id == viewerId and M.hasLabel(issue, M.AUTO_LABEL)
 				and started[issue.id] == nil and (chat == nil or chat == "exited")
-				and (skipped[issue.id] == nil or skipped[issue.id] ~= issue.updatedAt) then
+				and (skipped[issue.id] == nil or (type(skipped[issue.id]) == "string" and skipped[issue.id] ~= issue.updatedAt)) then
 				local lanes = M.lanes(issue)
 				local free = true
 				for _, lane in lanes do

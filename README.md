@@ -339,12 +339,14 @@ identifier, title, URL, State, priority, assignee, labels and description
   by an open issue, omp stops and asks you. The scope is the issue plus
   anything omp judges related; it names every extra issue in the plan, and the
   plan review approves the scope with the plan.
-- **Hard stops**: omp asks you and waits at four points, and nowhere else:
+- **Hard stops**: omp asks you and waits at five points, and nowhere else:
   a plan the plan review escalates; the look check, when the plan has one; before a merge that
   changes migrations, auth, payments, RLS or security-definer SQL, touches more
   than 15 files or 500 lines, could not be run in QA, or a reviewer says needs
-  human QA (omp tells you why); and whenever the work becomes much larger or
-  riskier than planned, or the advisor raises a blocker about risk or scope.
+  human QA (omp tells you why); whenever the work becomes much larger or
+  riskier than planned, or the advisor raises a blocker about risk or scope; and
+  anything the repo's AGENTS.md says to ask you. A plan that adds a migration
+  also puts the team's `db` label on its issue.
 
 Then four steps:
 
@@ -453,15 +455,17 @@ Todo, is assigned to you, and is ready. Auto-start is off by default.
 no open question: no "TBD", and no line outside the checklist that starts with
 Confirm, Fill in or Decide. An issue that isn't ready gets a toast saying why
 (`FIX-12 not auto-started · open question: Fill in the contact address`) and
-waits until it is edited in Linear. **▷ Start** never checks.
+waits until it is edited in Linear. An issue blocked by an open issue gets a
+toast (`FIX-12 waits · blocked by FIX-10`) and is checked again every 10
+minutes. **▷ Start** checks neither.
 
 **Lanes**: a `db` label and every `area:` label (`area:waitlist`,
 `area:payments`, any case) are lanes. An issue waits while another issue in one
 of its lanes has an open chat, and two issues of one lane never start together:
 one migration at a time, one chat per area.
 
-The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots), or
-`Auto · budget` (hover shows why). A click on the chip turns it on or off, as
+The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots),
+`Auto · no folder` or `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
 against the slots, unless CI watch saw its PR merged or closed. Each issue
@@ -475,7 +479,8 @@ Auto-start runs only while a Board is open, after each sync. The chat starts
 exactly as **▷ Start** does: its own tab, plan review and advisor, so it stops
 only at an escalated plan and the hard stops. It runs in the team's project
 folder: its most recent Start folder, else the folder of a chat linked to one of
-its issues, else the board's folder.
+its issues. With neither, it starts nothing and the chip reads `Auto · no folder`:
+Start one issue from a Tasks View card with its Project picked.
 
 ## CI watch
 

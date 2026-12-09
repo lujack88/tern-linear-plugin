@@ -302,6 +302,21 @@ local function projectFolders(state: State): { string }
 	return out
 end
 
+-- Where auto-start opens chats: this team's most recent Start folder, else the folder of a chat
+-- linked to one of its issues. Nil until either exists: never the board's own folder.
+local function autoFolder(state: State): string?
+	local saved = kvGet(foldersKey(state))
+	if type(saved) == "table" and type(saved[1]) == "string" and saved[1] ~= "" then
+		return saved[1]
+	end
+	for id, a in state.agents do
+		if type(a.cwd) == "string" and a.cwd ~= "" and find(state, id) then
+			return a.cwd
+		end
+	end
+	return nil
+end
+
 -- Issue id → its linked chat's agent state, leaving out chats whose PR is merged or closed.
 local function linkedStates(state: State): { [string]: string }
 	local out: { [string]: string } = {}
@@ -999,11 +1014,13 @@ local function describe(state: State, ids: { string }, name: string, doing: (wha
 	for _, e in entries do
 		if dt and dt.id == e.issue.id and dt.info then
 			e.description = descOf(dt.info)
+			e.blockers = Model.openBlockers(dt.info.related)
 			answered()
 		else
 			Linear.detail(key, e.issue.id, function(info: any?)
 				if alive(state.cx.pane) then
 					e.description = descOf(info)
+					e.blockers = if info then Model.openBlockers(info.related) else nil
 					answered()
 				end
 			end)
@@ -1021,29 +1038,37 @@ local function kvCopy(key: string): { [string]: any }
 	return out
 end
 
--- Auto-start only: the entries ready for an unattended chat (Model.notReady). A not-ready Issue
--- waits in kv `linear-todo.autoSkipped` until its `updatedAt` changes; one whose description
--- didn't load is tried again on a later sync.
+-- Auto-start only: the entries ready for an unattended chat. A not-ready Issue (Model.notReady)
+-- waits in kv `linear-todo.autoSkipped` until its `updatedAt` changes; a blocked one waits there
+-- BLOCKED_RETRY seconds and is checked again; one whose description didn't load is tried again on
+-- a later sync.
+local BLOCKED_RETRY = 600
 local function readyOnly(state: State, entries: { Model.StartEntry }): { Model.StartEntry }
 	local out: { Model.StartEntry } = {}
 	local started, skipped = kvCopy("linear-todo.autoStarted"), kvCopy("linear-todo.autoSkipped")
 	for _, e in entries do
 		local desc = e.description
 		local why = if desc then Model.notReady(desc) else nil
-		if desc and not why then
+		local blockers = e.blockers or {}
+		if desc and not why and #blockers == 0 then
 			table.insert(out, e)
+			skipped[e.issue.id] = nil
 		else
 			started[e.issue.id] = nil
 			if why then
 				skipped[e.issue.id] = e.issue.updatedAt
 				state.cx:toast("info", e.issue.identifier .. " not auto-started", why)
+			elseif #blockers > 0 then
+				-- Toast once per blocked spell, not on every retry.
+				if type(skipped[e.issue.id]) ~= "number" then
+					state.cx:toast("info", e.issue.identifier .. " waits", "blocked by " .. table.concat(blockers, ", "))
+				end
+				skipped[e.issue.id] = nowSec() + BLOCKED_RETRY
 			end
 		end
 	end
-	if #out < #entries then
-		kvSet("linear-todo.autoStarted", started)
-		kvSet("linear-todo.autoSkipped", skipped)
-	end
+	kvSet("linear-todo.autoStarted", started)
+	kvSet("linear-todo.autoSkipped", skipped)
 	return out
 end
 
@@ -1081,14 +1106,25 @@ autoTick = function(state: State)
 	if not settings.on or not state.key or not s or not state.agentsSeen or state.starting or state.sending or nowSec() - (state.autoAt or 0) < 20 then
 		return
 	end
+	local cwd = autoFolder(state)
+	if not cwd then
+		return
+	end
 	local linked = linkedStates(state)
 	local free = settings.max - Model.busySlots(linked)
 	if free <= 0 then
 		return
 	end
 	local started = kvCopy("linear-todo.autoStarted")
+	-- A blocked Issue's wait (an epoch number) is over once that time has passed.
+	local skipped = kvCopy("linear-todo.autoSkipped")
+	for id, v in skipped do
+		if type(v) == "number" and v <= nowSec() then
+			skipped[id] = nil
+		end
+	end
 	-- No opts: auto-start ignores the Mine filter.
-	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked, kvCopy("linear-todo.autoSkipped"))
+	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked, skipped)
 	if #cands == 0 then
 		return
 	end
@@ -1126,7 +1162,7 @@ autoTick = function(state: State)
 	-- Marked before starting, so a failed Start never retries in a loop.
 	kvSet("linear-todo.autoStarted", started)
 	state.autoAt = nowSec()
-	startAgent(state, ids, { cwd = projectFolders(state)[1] }, true)
+	startAgent(state, ids, { cwd = cwd }, true)
 end
 
 ciTick = function(state: State)
@@ -2985,6 +3021,8 @@ local function autoChip(state: State): Node
 	local text, title
 	if not on then
 		text, title = "Auto · off", "Auto-start is off; click to start your Issues labelled agent on their own"
+	elseif not autoFolder(state) then
+		text, title = "Auto · no folder", "Auto-start waits for this team's project folder: Start one issue from a Tasks View card with its Project picked"
 	elseif hold then
 		text, title = "Auto · budget", (b and b.reason) or "Budget limit reached"
 	else

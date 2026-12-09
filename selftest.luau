@@ -631,6 +631,7 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(ids(Model.autoCandidates(cols, "me", {}, { i6 = "idle" }, {}), "identifier") == "ENG-7,ENG-1,ENG-5", "idle chat holds its Issue")
 			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2026-01-01T00:00:00.000Z" }), "identifier") == "ENG-1,ENG-5,ENG-6", "skipped until it changes")
 			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2025-12-31T00:00:00.000Z" }), "identifier") == "ENG-7,ENG-1,ENG-5,ENG-6", "changed since skipped")
+			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = 1700000600 }), "identifier") == "ENG-1,ENG-5,ENG-6", "a blocked wait holds it")
 		end,
 	},
 	{
@@ -674,6 +675,24 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(Model.notReady("- [ ] Confirm button books the job\n- [ ] Confirmation email arrives\nThe confirmed state stays.") == nil, "confirm in the checklist or mid-line")
 			local long = Model.notReady("Confirm " .. string.rep("x", 80) .. "\n- [ ] a") :: string
 			check(#long < 80 and string.sub(long, -3) == "…", "long question cut: " .. long)
+		end,
+	},
+	{
+		name = "openBlockers",
+		fn = function()
+			local function rel(kind: string, inverse: boolean, ident: string, stype: string): any
+				return { type = kind, inverse = inverse, issue = { identifier = ident, state = { type = stype } } }
+			end
+			local related = {
+				rel("blocks", true, "FIX-1", "started"),
+				rel("blocks", true, "FIX-2", "completed"),
+				rel("blocks", true, "FIX-3", "canceled"),
+				rel("blocks", false, "FIX-4", "started"),
+				rel("related", true, "FIX-5", "started"),
+				rel("blocks", true, "FIX-6", "unstarted"),
+			}
+			check(table.concat(Model.openBlockers(related), ",") == "FIX-1,FIX-6", "open inverse blocks only: " .. table.concat(Model.openBlockers(related), ","))
+			check(#Model.openBlockers(nil) == 0 and #Model.openBlockers({}) == 0, "none")
 		end,
 	},
 	{
