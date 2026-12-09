@@ -87,6 +87,9 @@ type State = {
 	detail: Detail.Detail?,
 	view: ViewName,
 	mine: boolean,
+	-- Kanban card size: column width in ch (nil fills the board) and title lines (remembered in kv).
+	cardW: number?,
+	cardH: number,
 	-- Collapsed columns / List groups by State id (remembered in kv).
 	folded: { [string]: boolean },
 	-- Issues ticked for a bulk edit (not saved), the last one ticked (a Shift-click range starts
@@ -2167,6 +2170,17 @@ local function act(state: State, name: string, value: string, cx: BlockCx)
 				state.picked[id] = nil
 			end
 		end
+	elseif name == "size" then
+		local w, h = state.cardW, state.cardH
+		if value == "w+" or value == "w-" then
+			w = math.clamp((w or 32) + (if value == "w+" then 4 else -4), 20, 80)
+		elseif value == "h+" or value == "h-" then
+			h = math.clamp(h + (if value == "h+" then 1 else -1), 1, 12)
+		elseif value == "reset" then
+			w, h = nil, 2
+		end
+		state.cardW, state.cardH = w, h
+		kvSet("linear-todo.size", { w = w, h = h })
 	end
 end
 
@@ -2687,9 +2701,12 @@ local function card(state: State, issue: any, col: Column, liftState: string?): 
 		attrs = { ["data-open"] = flag(m ~= nil and m.split == true and m.id == id) },
 		actions = { click = "split=" .. id },
 	}))
-	return el("div", "card", id, itemProps(state, issue, "lt-card", liftState ~= nil and col.state.id ~= liftState), {
+	local props = itemProps(state, issue, "lt-card", liftState ~= nil and col.state.id ~= liftState)
+	-- Top row and chips take about three lines; the title gets the rest.
+	props.min = { h = (state.cardH + 3) .. "lines" }
+	return el("div", "card", id, props, {
 		el("div", "top", "top", { class = "lt-top" }, top),
-		titleNode(state, issue, col.state.id, title, { h = "2lines" }),
+		titleNode(state, issue, col.state.id, title, { h = state.cardH .. "lines" }),
 		el("div", "chips", "chips", { class = "lt-chips" }, chips),
 	})
 end
@@ -2759,6 +2776,7 @@ local function column(state: State, col: Column, liftState: string?, list: boole
 		table.insert(items, el("div", "none", "empty", { class = "lt-none", text = "No issues" }))
 	end
 	local lifted = liftState ~= nil
+	local w = if list or not state.cardW then nil else { w = state.cardW .. "ch" }
 	return el("div", if list then "group" else "col", stateId, {
 		class = if list then "lt-group" else "lt-col",
 		attrs = {
@@ -2766,6 +2784,8 @@ local function column(state: State, col: Column, liftState: string?, list: boole
 			["data-drop"] = flag(lifted and stateId ~= liftState),
 			["data-target"] = flag(lifted and stateId == state.dropState),
 		},
+		min = w,
+		max = w,
 		actions = if lifted then { click = "drop=" .. stateId } else nil,
 	}, {
 		el("div", "col-head", "head", { class = "lt-col-head" }, {
@@ -3008,6 +3028,19 @@ local function header(state: State, count: number): { Node }
 				title = if state.mine then "Showing your issues; click for the whole team" else "Show only your issues",
 				attrs = { ["data-on"] = flag(state.mine), ["aria-pressed"] = if state.mine then "true" else "false" },
 				actions = { click = "mine" },
+			}),
+			el("div", "size", "size", {
+				class = "lt-tabs lt-size",
+				hidden = state.view ~= "kanban",
+				title = "Card width: " .. (if state.cardW then state.cardW .. " ch" else "fill") .. "; height: " .. state.cardH .. " title lines",
+			}, {
+				el("span", "size-label", "wl", { class = "lt-size-label", text = "W" }),
+				el("button", "size-btn", "w-", { class = "lt-tab", text = "−", aria = "Narrower cards", actions = { click = "size=w-" } }),
+				el("button", "size-btn", "w+", { class = "lt-tab", text = "+", aria = "Wider cards", actions = { click = "size=w+" } }),
+				el("span", "size-label", "hl", { class = "lt-size-label", text = "H" }),
+				el("button", "size-btn", "h-", { class = "lt-tab", text = "−", aria = "Shorter cards", actions = { click = "size=h-" } }),
+				el("button", "size-btn", "h+", { class = "lt-tab", text = "+", aria = "Taller cards", actions = { click = "size=h+" } }),
+				el("button", "size-btn", "reset", { class = "lt-tab", text = "Auto", aria = "Default card size", actions = { click = "size=reset" } }),
 			}),
 			autoChip(state),
 			el("span", "count", "count", { class = "lt-count", text = tostring(count) }),
@@ -3288,6 +3321,7 @@ tern.block.define("board", {
 			failures = 0,
 			view = if v == "list" or v == "tasks" then v else "kanban",
 			mine = kvGet("linear-todo.mine") == true,
+			cardH = 2,
 			folded = {},
 			picked = {},
 			agents = {},
@@ -3302,6 +3336,11 @@ tern.block.define("board", {
 			ci = {},
 			prDone = {},
 		}
+		local size = kvGet("linear-todo.size")
+		if type(size) == "table" then
+			state.cardW = if type(size.w) == "number" then size.w else nil
+			state.cardH = if type(size.h) == "number" then size.h else 2
+		end
 		-- Copied key by key: stored tables may be read-only.
 		local folded = kvGet("linear-todo.folded")
 		for id, on in (if type(folded) == "table" then folded else {}) do

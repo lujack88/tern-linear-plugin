@@ -564,7 +564,7 @@ local function brief(entries: { StartEntry }): string
 - ultrathink and read the relevant code. Load skill://domain-modeling and keep to the repo's glossary and ADRs.
 - The issue's `## Decisions` section, if it has one, is settled: plan on it and never ask about it again. Ask me (ask tool, at most 5 questions) only about product scope, hard-to-reverse choices, or where no safe default exists. Decide the rest yourself and list those decisions as defaults in the plan.
 - Look check: yes when the deliverable is mainly how a page looks or feels. Then ask no taste questions; plan up to 3 variants.
-- {plan} Write it to `{planFile}` (only that file; never PLAN.md), with skill://show-me's shapes (call trees, component trees, Mermaid, diffs) inside it. Implement nothing yet.
+- {plan} Write it to `{planFile}` (only that file; never PLAN.md). Implement nothing yet.
 - Plan review: give one generic `task` subagent the issue text, the plan file path and the repo's AGENTS.md path. It reads only those and the code the plan names, and answers APPROVE, REVISE (numbered reasons) or ESCALATE (one-line reason). It checks every acceptance criterion is covered, scope stays on the issue, AGENTS.md rules hold, the QA checklist has invalid input, wrong role, mobile and empty states, and no "default" is really a product decision. It must ESCALATE when the plan changes migrations, auth, payments, RLS, security-definer SQL or dependencies, touches >15 files, or the issue is too ambiguous to plan safely.
 - APPROVE: continue to Build. REVISE: fix the plan and review again, at most 2 rounds; still not approved, escalate. ESCALATE: open the plan with the `plannotator` tool (action annotate), say why in one line, and end your turn: my decision comes back as a message; revise and reopen until I approve. Either way, after approval write the domain-modeling docs (ADRs, glossary).
 - An advisor may add `<advisory>` notes while you work: the plan is approved, so weigh them against it; fix real bugs and AGENTS.md violations, and treat a `blocker` about risk or scope as stop 4.
@@ -587,7 +587,7 @@ local function brief(entries: { StartEntry }): string
 
 ## 4. Handover
 
-Report what changed, the PR link, the QA table and unfixed findings. Then run skill://visual-pr on the PR; its new body must still end with the PR's `{fixes}` line and its `## Testing` section (the QA table) unchanged. End with one line: what still needs me, or "Nothing needs you." Its output must be your final message.]==], "{(%w+)}", subs))
+Report what changed, the PR link, the QA table and unfixed findings. End your final message with one line: what still needs me, or "Nothing needs you."]==], "{(%w+)}", subs))
 end
 
 -- URL, State, Priority, Assignee and Labels of `issue`, one "- " line each; unset ones are left out.

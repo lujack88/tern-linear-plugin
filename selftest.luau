@@ -294,12 +294,9 @@ local cases: { { name: string, fn: () -> () } } = {
 					check(s ~= nil and s > at and find(p, h, s + 1) == nil, i .. ": " .. h .. " once, after the issue")
 					at = s or at
 				end
-				for _, want in { "skill://domain-modeling", "skill://show-me", "skill://visual-pr" } do
-					check(find(p, want) ~= nil, i .. ": " .. want)
-				end
-				check((find(p, "skill://visual-pr") or 0) > (find(p, "## 4. Handover") or math.huge), i .. ": visual-pr after the handover")
-				local tail = "Its output must be your final message."
-				check(string.sub(p, -#tail) == tail, i .. ": ends with the final message")
+				check(find(p, "skill://domain-modeling") ~= nil, i .. ": skill://domain-modeling")
+				local tail = 'or "Nothing needs you."'
+				check(string.sub(p, -#tail) == tail, i .. ": ends with what still needs me")
 				if multi then
 					for _, want in { "Write ONE plan covering all of them.", "Fixes ENG-4", "Fixes ENG-11" } do
 						check(find(p, want) ~= nil, i .. ": " .. want)

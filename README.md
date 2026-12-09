@@ -83,7 +83,9 @@ error.
 ### Views
 
 - **Kanban**: one column per State; the board scrolls sideways when the columns
-  (at least 240 px each) do not fit.
+  (240 px each by default) do not fit. The header's **W −/+** and **H −/+** resize
+  the cards: width in steps of 4 characters (20–80), height in title lines
+  (1–12). **Auto** goes back to columns that fill the board and two-line titles.
 - **List**: one group per State, headed by its name and count, with compact rows
   (priority, identifier, title, labels, estimate, assignee). `↑`/`↓` run on
   across groups. Sub-issues nest under their parent when both are in the same
@@ -96,7 +98,7 @@ error.
 Each column (Kanban) or group (List) collapses with the `▾` before its name, and
 expands with `▸`; collapsed ones keep their count, and the arrow keys skip them.
 
-The View, the Mine toggle and the collapsed columns are remembered.
+The View, the Mine toggle, the card size and the collapsed columns are remembered.
 
 ## Clicking an issue
 
@@ -352,8 +354,7 @@ Then four steps:
    scope, hard-to-reverse choices or where no safe default exists, and lists
    its other decisions as defaults in the plan. It decides whether a look
    check (up to 3 visual
-   variants) is needed, and writes the plan to `.plans/<ID>.md` with
-   skill://show-me's diagrams inside. A generic `task` subagent (your `task`
+   variants) is needed, and writes the plan to `.plans/<ID>.md`. A generic `task` subagent (your `task`
    model role) reviews it against the issue and AGENTS.md and answers approve,
    revise (at most 2 rounds) or escalate. It escalates plans that change
    migrations, auth, payments, RLS, security-definer SQL or dependencies, touch
@@ -387,10 +388,10 @@ Then four steps:
    checklist of only what CI and the QA table can't prove, and removes the
    worktree.
 4. **Handover**: omp reports what changed, the PR link, the QA table and any
-   reviewer findings it did not fix, then runs
-   skill://visual-pr on the PR so its output is the final message.
+   reviewer findings it did not fix, ending with one line: what still needs
+   you, or "Nothing needs you."
 
-The skills must be installed where omp finds them. Linear updates need a
+skill://domain-modeling must be installed where omp finds it. Linear updates need a
 Linear tool (e.g. the Linear MCP) in that chat. The chat opens in its own tab
 and runs in the board pane's directory, else your home.
 

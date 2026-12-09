@@ -2,12 +2,20 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.11.0 — 2026-12-03
+
+### Added
+
+- Kanban cards can be resized from the header: **W −/+** sets the column and
+  card width (20–80 characters), **H −/+** the card height in title lines
+  (1–12), and **Auto** restores the default. The size is remembered.
 - Auto-start checks an issue before its chat opens: the description needs an
   acceptance checklist (`- [ ]`) and no open question (a "TBD", or a line that
   starts with Confirm, Fill in or Decide outside the checklist). An issue that
   fails waits, with a toast saying why, until it is edited.
 - Auto-start lanes: two issues that share a `db` label or an `area:` label
   (such as `area:waitlist`) never run at once.
+
 ### Changed
 
 - Plans no longer wait for you. A `task` subagent reviews each plan against the
@@ -17,6 +25,11 @@ Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest firs
 - Chats start with omp's advisor (`omp --advisor`): it reviews each finished
   run against the approved plan, and only its blockers wake a finished chat. A
   repo's `WATCHDOG.yml` sets what it watches for.
+- The brief no longer uses skill://show-me (plan diagrams) or skill://visual-pr
+  (PR description rewrite): plans and PRs are read by reviewers, not by you.
+  The handover still ends with what needs you.
+- **Linear: open board** on an already open board brings it into view, also
+  when its pane is parked, instead of only saying it is open.
 - The plan step takes an issue's `## Decisions` section (written by the
   linear-ticket-drafter skill) as settled and never asks about it again.
 - CI watch tells a check only a person can pass (`platform-guard`, or a run

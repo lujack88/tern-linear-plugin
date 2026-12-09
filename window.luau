@@ -699,9 +699,10 @@ end
 local function openBoard(cx: WindowCx)
 	local panes = boardPanes(cx)
 	if #panes > 0 then
+		-- Reveal it: a parked board (Park pane) is otherwise out of sight; focus deals it from the deck.
+		cx.layout:focus(panes[1])
 		inject(cx)
 		cx.session:event(panes[1], { ev = "action", act = "sync" })
-		cx:toast("info", "Linear board is already open")
 		return
 	end
 	-- The new board asks for its key (Model.KEY_TITLE).
