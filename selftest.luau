@@ -576,7 +576,7 @@ local cases: { { name: string, fn: () -> () } } = {
 	{
 		name = "startCommand",
 		fn = function()
-			local base = 'omp --advisor --config "C:/p/plan-mode.yml"'
+			local base = 'omp --config "C:/p/plan-mode.yml"'
 			check(Model.startCommand("C:/p", nil, nil) == base, "no picks")
 			check(Model.startCommand("C:/p", "a/m-1", nil) == base .. " --model a/m-1", "model")
 			check(Model.startCommand("C:/p", nil, "high") == base .. " --thinking high", "thinking")

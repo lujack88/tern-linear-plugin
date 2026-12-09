@@ -2,6 +2,23 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.12.0 — 2026-12-09
+
+### Changed
+
+- Chats start without omp's advisor: it reviewed only once a run ended, which
+  in an unattended run was after the merge. The pre-merge reviewers now also
+  check the work against the approved plan, AGENTS.md and the QA evidence.
+- A migration is asked about once: the plan carries its SQL, and approving the
+  plan approves writing and applying it. The pre-merge stop fires only if the
+  migration changed since.
+- PRs carry `## Risk`, `## How to revert` and `## Review` (every reviewer
+  finding, fixed or dismissed with a reason) next to Summary and Testing.
+- Review is tiered by what the diff touches: docs, text in existing strings or
+  tests get no reviewer and no QA; a migration or a path the repo's AGENTS.md
+  lists as sensitive gets the security reviewer, and sensitive paths stop
+  before merge. Reviewers also get the repo's `REVIEW.md`.
+
 ## 0.11.0 — 2026-12-03
 
 ### Added
