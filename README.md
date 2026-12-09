@@ -10,6 +10,9 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.14.1** (2026-12-09): auto-start does an issue's blockers first, even
+without the `agent` label. See [Auto-start](#auto-start).
+
 **0.14.0** (2026-12-09): plans no longer wait for you; a reviewer subagent
 approves them. For risky changes (migrations, dependencies, platform files,
 sensitive paths, large PRs) the chat stops before the merge and you merge the
@@ -523,7 +526,8 @@ Confirm, Fill in or Decide. An issue that isn't ready gets a toast saying why
 (`FIX-12 not auto-started · open question: Fill in the contact address`) and
 waits until it is edited in Linear. An issue blocked by an open issue gets a
 toast (`FIX-12 waits · blocked by FIX-10`) and is checked again every 10
-minutes. **▷ Start** checks neither.
+minutes; meanwhile its blockers (FIX-10) auto-start first, label or not, if
+they sit in an unstarted State, are assigned to you and are ready. **▷ Start** checks neither.
 
 **Lanes**: a `db` label and every `area:` label (`area:waitlist`,
 `area:payments`, any case) are lanes. An issue waits while another issue in one

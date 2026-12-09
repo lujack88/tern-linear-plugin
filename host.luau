@@ -1153,12 +1153,13 @@ end
 
 -- Auto-start only: the entries ready for an unattended chat. A not-ready Issue (Model.notReady)
 -- waits in kv `linear-todo.autoSkipped` until its `updatedAt` changes; a blocked one waits there
--- BLOCKED_RETRY seconds and is checked again; one whose description didn't load is tried again on
--- a later sync.
+-- BLOCKED_RETRY seconds and is checked again, and its open blockers join auto-start (kv
+-- `linear-todo.autoPulled`) even without the label; one whose description didn't load is tried again
+-- on a later sync.
 local BLOCKED_RETRY = 600
 local function readyOnly(state: State, entries: { Model.StartEntry }): { Model.StartEntry }
 	local out: { Model.StartEntry } = {}
-	local started, skipped = kvCopy("linear-todo.autoStarted"), kvCopy("linear-todo.autoSkipped")
+	local started, skipped, pulled = kvCopy("linear-todo.autoStarted"), kvCopy("linear-todo.autoSkipped"), kvCopy("linear-todo.autoPulled")
 	for _, e in entries do
 		local desc = e.description
 		local why = if desc then Model.notReady(desc) else nil
@@ -1177,11 +1178,19 @@ local function readyOnly(state: State, entries: { Model.StartEntry }): { Model.S
 					state.cx:toast("info", e.issue.identifier .. " waits", "blocked by " .. table.concat(blockers, ", "))
 				end
 				skipped[e.issue.id] = nowSec() + BLOCKED_RETRY
+				for _, ident in blockers do
+					for _, other in state.issues do
+						if other.identifier == ident then
+							pulled[other.id] = true
+						end
+					end
+				end
 			end
 		end
 	end
 	kvSet("linear-todo.autoStarted", started)
 	kvSet("linear-todo.autoSkipped", skipped)
+	kvSet("linear-todo.autoPulled", pulled)
 	return out
 end
 
@@ -1244,7 +1253,7 @@ autoTick = function(state: State)
 		end
 	end
 	-- No opts: auto-start ignores the Mine filter.
-	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked, skipped)
+	local cands = Model.autoCandidates(Model.columns(state.issues, state.states, state.overlay, nil), s.viewerId, started, linked, skipped, kvCopy("linear-todo.autoPulled"))
 	if #cands == 0 then
 		return
 	end

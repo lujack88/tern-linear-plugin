@@ -757,6 +757,8 @@ local cases: { { name: string, fn: () -> () } } = {
 			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2026-01-01T00:00:00.000Z" }), "identifier") == "ENG-1,ENG-5,ENG-6", "skipped until it changes")
 			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = "2025-12-31T00:00:00.000Z" }), "identifier") == "ENG-7,ENG-1,ENG-5,ENG-6", "changed since skipped")
 			check(ids(Model.autoCandidates(cols, "me", {}, {}, { i7 = 1700000600 }), "identifier") == "ENG-1,ENG-5,ENG-6", "a blocked wait holds it")
+			local pulled = ids(Model.autoCandidates(cols, "me", {}, {}, {}, { i4 = true, i3 = true }), "identifier")
+			check(pulled == "ENG-7,ENG-1,ENG-4,ENG-5,ENG-6", "a blocker joins without the label, but not someone else's: " .. pulled)
 		end,
 	},
 	{

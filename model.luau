@@ -1180,8 +1180,9 @@ end
 -- Opted-in Issues that may auto-start now, in List order (M.list). `skipped`: Issue id → the
 -- `updatedAt` it had when it was found not ready (it waits until the Issue changes), or any other
 -- value while it waits on a blocker (the host drops that entry when the wait is over). An Issue whose
--- lane is held by an Issue with an open chat, or by an earlier candidate, waits too.
-function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [string]: any }, linked: { [string]: string }, skipped: { [string]: any }): { any }
+-- lane is held by an Issue with an open chat, or by an earlier candidate, waits too. `pulled`: Issue ids
+-- that block an opted-in Issue; they qualify without the label.
+function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [string]: any }, linked: { [string]: string }, skipped: { [string]: any }, pulled: { [string]: any }?): { any }
 	local out: { any } = {}
 	if viewerId == nil then
 		return out
@@ -1204,7 +1205,7 @@ function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [strin
 		for _, issue in (M.nest(col.issues)) do
 			local a = issue.assignee
 			local chat = linked[issue.id]
-			if type(a) == "table" and a.id == viewerId and M.hasLabel(issue, M.AUTO_LABEL)
+			if type(a) == "table" and a.id == viewerId and (M.hasLabel(issue, M.AUTO_LABEL) or (pulled ~= nil and pulled[issue.id] ~= nil))
 				and started[issue.id] == nil and (chat == nil or chat == "exited")
 				and (skipped[issue.id] == nil or (type(skipped[issue.id]) == "string" and skipped[issue.id] ~= issue.updatedAt)) then
 				local lanes = M.lanes(issue)

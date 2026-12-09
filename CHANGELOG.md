@@ -2,6 +2,15 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.14.1 — 2026-12-09
+
+### Added
+
+- Auto-start does a blocker first: an opted-in issue blocked by an open issue
+  waits, and the blocker auto-starts without the `agent` label if it is in an
+  unstarted State, assigned to you and ready. The blocked issue starts on a
+  later check once the blocker is done.
+
 ## 0.14.0 — 2026-12-09
 
 ### Changed
