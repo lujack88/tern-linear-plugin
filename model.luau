@@ -5,7 +5,7 @@ local M = {}
 
 export type Overlay = { stateId: string?, title: string?, gone: boolean? }
 export type Column = { state: any, issues: { any } }
-export type Opts = { mine: string? }
+export type Opts = { mine: string?, only: { [string]: boolean }? }
 
 -- Board order of the visible State types; canceled, duplicate and triage have no column.
 local TYPE_ORDER = { backlog = 1, unstarted = 2, started = 3, completed = 4 }
@@ -80,9 +80,11 @@ local function before(a: any, b: any): boolean
 	return (a.identifier or "") < (b.identifier or "")
 end
 
--- One column per visible State, in board order; `opts.mine` keeps only that assignee's issues.
+-- One column per visible State, in board order; `opts.mine` keeps only that assignee's issues,
+-- `opts.only` only the issues whose id it holds.
 function M.columns(issues: { any }, states: { any }, overlay: { [string]: Overlay }?, opts: Opts?): { Column }
 	local mine = opts and opts.mine
+	local only = opts and opts.only
 	local cols: { Column } = {}
 	local byId: { [string]: { any } } = {}
 	for _, s in M.visibleStates(states) do
@@ -94,7 +96,7 @@ function M.columns(issues: { any }, states: { any }, overlay: { [string]: Overla
 		local stateId, _, gone = M.effective(issue, overlay)
 		local list = if stateId then byId[stateId] else nil
 		local a = issue.assignee
-		if list and not gone and (not mine or (type(a) == "table" and a.id == mine)) then
+		if list and not gone and (not mine or (type(a) == "table" and a.id == mine)) and (not only or only[issue.id] == true) then
 			table.insert(list, issue)
 		end
 	end
@@ -660,7 +662,8 @@ local function sections(entries: { StartEntry }): (string, string)
 	return table.concat(idents, ", "), table.concat(parts)
 end
 
-export type StartItem = { prompt: string, issueId: string, model: string?, thinking: string?, cwd: string? }
+-- `auto`: auto-start opened it, so it must not take the view.
+export type StartItem = { prompt: string, issueId: string, model: string?, thinking: string?, cwd: string?, auto: boolean? }
 
 -- The omp chats Start opens on `entries`: one chat per issue, in their order, with `opts`' picks.
 function M.startPrompts(entries: { StartEntry }, opts: { model: string?, thinking: string?, cwd: string? }?): { StartItem }
@@ -859,21 +862,194 @@ function M.taskGroups(cols: { Column }): TaskGroups
 	return g
 end
 
-local AGENT_KINDS = { working = "running", waiting_input = "needs", idle = "review", exited = "stopped" }
+-- Linked chats ------------------------------------------------------------------
 
-function M.agentKind(state: any): string?
+local AGENT_KINDS = { working = "running", waiting_input = "needs", exited = "stopped" }
+
+-- A linked chat's kind from Tern's agent state. An idle chat is "failed" when its last turn failed,
+-- "review" until you have looked at it (`unseen`), then "idle".
+function M.agentKind(state: any, unseen: boolean?, failed: boolean?): string?
+	if state == "idle" then
+		return if failed then "failed" elseif unseen then "review" else "idle"
+	end
 	return if type(state) == "string" then AGENT_KINDS[state] else nil
 end
 
-function M.agentLine(kind: string?, seconds: number?): string?
+-- The chat kinds, most urgent first, as the header's chips order them ("blocked" is the CI watch's).
+M.CHAT_KINDS = { "needs", "blocked", "failed", "review", "running", "idle", "stopped" }
+
+local CHAT_LABELS: { [string]: string } = {
+	needs = "Needs you",
+	blocked = "Blocked",
+	failed = "Failed",
+	review = "Ready for you",
+	running = "Working",
+	idle = "Idle",
+	stopped = "Stopped",
+}
+
+function M.chatLabel(kind: string?): string?
+	return CHAT_LABELS[kind or ""]
+end
+
+-- `resume`: the chat is closed and its omp session can be opened again. A blocked Issue's line is
+-- M.blockedLine's.
+function M.agentLine(kind: string?, seconds: number?, resume: boolean?): string?
 	if kind == "running" then
 		if not seconds or seconds < 60 then
 			return "Working"
 		end
 		local m = seconds // 60
 		return if m < 60 then "Working · " .. m .. "m" else "Working · " .. m // 60 .. "h " .. m % 60 .. "m"
+	elseif kind == "stopped" and resume then
+		return "Stopped · Resume"
+	elseif kind == "blocked" then
+		return nil
 	end
-	return ({ needs = "Needs you", review = "Ready for you", stopped = "Stopped" } :: { [string]: string })[kind or ""]
+	return CHAT_LABELS[kind or ""]
+end
+
+-- The board forgets the window half's chat states when no push came for this long (seconds; the
+-- window pushes at least every 4 s), and a link whose pane has been missing this long is closed.
+M.AGENTS_TTL = 15
+M.LINK_GRACE = 30
+
+-- An Issue identifier ("FIX-111") standing on its own.
+local IDENT = "%f[%w](%u[%u%d]*%-%d+)%f[%W]"
+
+-- The Issue identifiers a chat is about, to link chats the board did not start: the first one in the
+-- tab's name, else in the pane title, else from the chat's first message: every issue of a board Start
+-- or Send to chat message, else the first identifier on its first line. The board drops those that
+-- are not its issues ("UTF-8").
+function M.chatIdents(tabName: string?, title: string?, first: string?): { string }
+	for _, name in { tabName or "", title or "" } do
+		local id = string.match(name, IDENT)
+		if id then
+			return { id }
+		end
+	end
+	local out: { string } = {}
+	if type(first) ~= "string" then
+		return out
+	end
+	local one = string.match(first, "^Start working on Linear issue (%u[%u%d]*%-%d+):") or string.match(first, "^Here is Linear issue (%u[%u%d]*%-%d+):")
+	if one then
+		return { one }
+	end
+	local many = string.match(first, "^Here are %d+ Linear issues: ([^\n]-)%.\n")
+	if many then
+		for id in string.gmatch(many, IDENT) do
+			if not table.find(out, id) then
+				table.insert(out, id)
+			end
+		end
+		return out
+	end
+	local id = string.match(string.match(first, "^[^\n]*") or "", IDENT)
+	return if id then { id } else out
+end
+
+local URGENCY: { [string]: number } = { needs = 1, failed = 2, review = 3, running = 4, idle = 5, stopped = 6 }
+
+-- The chat an Issue shows out of `rows` (the window half's rows for it: {pane?, state, unseen?,
+-- failed?, adopted?, ended?}), and the kinds of its other open chats: the most urgent one, so a chat
+-- that needs you is never hidden behind an idle one; among equals the chat the board started or sent
+-- the Issue to, then the newest pane. Closed chats (no pane) count only when none is open: then the
+-- one closed last.
+function M.chatPick(rows: { any }): (any, { string })
+	local open: { any } = {}
+	for _, r in rows do
+		if r.pane ~= nil then
+			table.insert(open, r)
+		end
+	end
+	if #open == 0 then
+		local last: any = nil
+		for _, r in rows do
+			if last == nil or (r.ended or 0) > (last.ended or 0) then
+				last = r
+			end
+		end
+		return last, {}
+	end
+	local function kind(r: any): string
+		return M.agentKind(r.state, r.unseen, r.failed) or "stopped"
+	end
+	table.sort(open, function(a: any, b: any): boolean
+		local ra, rb = URGENCY[kind(a)], URGENCY[kind(b)]
+		if ra ~= rb then
+			return ra < rb
+		end
+		if (a.adopted == true) ~= (b.adopted == true) then
+			return not a.adopted
+		end
+		return a.pane > b.pane
+	end)
+	local also: { string } = {}
+	for i = 2, #open do
+		table.insert(also, kind(open[i]))
+	end
+	return open[1], also
+end
+
+-- How many of `issues` have a chat of each kind; `kinds`: Issue id → chat kind.
+function M.chatCounts(kinds: { [string]: string }, issues: { any }): { [string]: number }
+	local out: { [string]: number } = {}
+	for _, issue in issues do
+		local k = kinds[issue.id]
+		if k then
+			out[k] = (out[k] or 0) + 1
+		end
+	end
+	return out
+end
+
+-- A link's pane is gone for good: its pane closed, or this window saw it alive and has missed it
+-- for LINK_GRACE seconds. A pane this window never saw (another window's) is never gone.
+function M.linkGone(seen: boolean, missingFor: number?, closed: boolean): boolean
+	return closed or (seen and missingFor ~= nil and missingFor >= M.LINK_GRACE)
+end
+
+-- The omp session id (a UUID) in the session file path `tern inspect` reports for a pane.
+function M.sessionId(path: any): string?
+	if type(path) ~= "string" then
+		return nil
+	end
+	local x = "%x%x%x%x"
+	return (string.match(path, "_(" .. x .. x .. "%-" .. x .. "%-" .. x .. "%-" .. x .. "%-" .. x .. x .. x .. ")%.jsonl$"))
+end
+
+-- What a link does with the session its pane runs now (`current`, nil when unknown): "keep" it,
+-- "update" to it, or "closed" when the first look after a window load finds another chat in the
+-- pane (the pane id went to a different chat over a restart).
+function M.linkCheck(stored: string?, current: string?, first: boolean): string
+	if current == nil or stored == current then
+		return "keep"
+	elseif stored ~= nil and first then
+		return "closed"
+	end
+	return "update"
+end
+
+-- The Tern session a Linear workspace's chats open in: the first of `sessions` ({id, name}) named
+-- like the workspace, its name's first word, its URL key or the team key, ignoring case, spaces and
+-- punctuation. Nil when none is.
+function M.sessionFor(sessions: { any }, orgName: string?, urlKey: string?, teamKey: string?): number?
+	local function norm(s: any): string
+		return if type(s) == "string" then (string.gsub(string.lower(s), "[^%w]", "")) else ""
+	end
+	local want: { [string]: boolean } = {}
+	for _, s in { norm(orgName), norm(string.match(orgName or "", "^%s*(%S+)")), norm(urlKey), norm(teamKey) } do
+		if s ~= "" then
+			want[s] = true
+		end
+	end
+	for _, s in sessions do
+		if type(s) == "table" and want[norm(s.name)] then
+			return s.id
+		end
+	end
+	return nil
 end
 
 -- Short age of a Linear ISO time; "" when not a time.
@@ -928,6 +1104,15 @@ function M.startCommand(dir: string, model: string?, thinking: string?): string
 		cmd ..= " --thinking " .. thinking
 	end
 	return cmd
+end
+
+-- Opens omp session `session` again, with the board's overlay when Start had opened the chat
+-- (`started`). Nil when the id is not safe on a command line.
+function M.resumeCommand(dir: string, session: any, started: boolean?): string?
+	if not M.safeArg(session) then
+		return nil
+	end
+	return (if started then 'omp --config "' .. dir .. '/plan-mode.yml"' else "omp") .. " --resume " .. session
 end
 
 -- Auto-start --------------------------------------------------------------------

@@ -31,3 +31,7 @@ _Avoid_: pickup, queue
 **Blocked**:
 A linked chat's state when the Board stopped automatic work on its Issue and needs you.
 _Avoid_: failed, stuck
+
+**Linked chat**:
+The omp chat working on an Issue: linked by Start or Send to chat, or picked up because its first message, tab name or title names the Issue.
+_Avoid_: session (Tern's and omp's word), agent, thread

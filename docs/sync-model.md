@@ -1,6 +1,6 @@
 # Sync model
 
-How version 0.9.0 keeps the Board in step with Linear.
+How version 0.13.0 keeps the Board in step with Linear.
 
 ## Host and window halves
 
@@ -48,6 +48,18 @@ once all have answered the board writes one item per issue, and the window half
 opens one omp chat per item, each in its own tab, in the board's order. Items not
 in this shape, from a board loaded before 0.9.0, start nothing.
 
+Every chat the window opens for Start (single, bulk or auto-start) and for
+Resume is placed in the Tern session of the board's Linear workspace: the first
+session whose name matches, ignoring case, spaces and punctuation, the
+workspace's name, its first word, its URL key or the team key. The chat starts
+with `cx.agents:start` and, when it is elsewhere, moves there with
+`cx.layout:move_to_new_tab`; the pane id stays, so its link is unchanged. With
+no matching session the window creates one with `cx.sessions:create`, named as
+Linear names the workspace, moves the chat in, then closes the session's first
+(empty) tab. An auto-start item carries `auto = true`: its chat moves without
+focus, and after creating a session the window gives the focus back to the pane
+you were in. A chat that cannot be placed stays where it opened, with a toast.
+
 The card's Model pill lists omp's chat models from `omp models --json`. The host
 half runs it (`tern.process.run`) once per board, when a card first opens; each
 model brings its own Thinking levels. A failure leaves only "Default model".
@@ -69,24 +81,62 @@ window-only:
    `cx.agents:ask` (then focuses that pane and toasts) or `cx:ask_carly`. A failed
    send toasts the error.
 
-**Open pane** (the Tasks View card's button, or a row's glyph when its issue has
-a linked chat) needs `cx.layout:focus`. It writes the chat's pane to kv
-`linear-todo.focus` and sets the title to `Model.FOCUS_TITLE`
+**Open chat** (the badge on a card or row, the Tasks row's glyph, the Tasks
+card's and the issue view's button, the first entry of the issue menu) needs
+`cx.layout:focus`. It writes `{pane = <number>}` to kv `linear-todo.focus`, or
+`{resume = <key>}` for a closed chat, and sets the title to `Model.FOCUS_TITLE`
 ("Linear · focusing a chat…"). The window answers `{act = "focused"}` (the title
-reverts), takes and clears the kv entry and focuses the pane; a pane that is gone
-toasts "That chat is closed".
+reverts) and takes and clears the kv entry. A pane it focuses; a pane that is
+gone toasts "That chat is closed". A resume key opens a new tab running
+`omp --resume <session>` in the chat's stored folder (with the board's
+`plan-mode.yml` when Start had opened it; an id `Model.safeArg` refuses is not
+run), places it as above, links the new pane to the issue and removes the
+`ended` entry.
 
 The window half remembers which chat each Start or Send to chat used, in kv
-`linear-todo.links` (`{[issueId] = pane}`). Only the window writes it; a send to
-Carly is not linked. A window timer runs every second and, while a board pane
-exists, pushes the linked chats to every board pane straight in the event:
-`{act = "agents", agents = {{issue, pane, state, cwd?}, …}}`, `state` being
-`working`, `waiting_input`, `idle` or `exited` (a linked pane still open but no
-longer an agent is `exited`). It sends when the list changed or 4 s passed since
-the last push, and at once after a Start or Send records a link. A link whose
-pane is gone is dropped from kv. The board shows the state on the Tasks View's
-rows and card only: a chat never changes an issue's State, so closing it just
-removes the status.
+`linear-todo.links` (`{[issueId] = {pane, session?, cwd?, started?}}`; `started`:
+Start opened it; a bare pane number from an older version still loads). Only the
+window writes it; a send to Carly is not linked. It also adopts chats it did not
+open: for each agent in `cx.agents:list()` it looks for an issue identifier in
+the tab's name, else the pane title, else the chat's first user message
+(`cx.agents:transcript`, at most 2 reads per tick). Adoption is cached by pane in
+the window's memory, not in kv; the board resolves the identifier against its own
+issues and ignores unknown ones.
+
+Each link gets its chat's omp session id and folder from `tern inspect --json`
+(the uuid in the pane's `omp_session_file`), read when the window half loads,
+while a linked local chat has none (at most every 5 s), and every minute, so a
+link's session follows its pane. On the first answer
+after a load, a link whose pane now runs a different session is treated as
+closed (the pane id went to another chat, as after a Tern restart).
+
+A window timer runs every second, re-armed before its work so one slow tick
+cannot stop the loop; `agent_state`, `agent_finished`, `focus` and `pane_closed`
+events wake it early. While a board pane exists it pushes one row per chat, not
+grouped by issue, to every board pane straight in the event:
+`{act = "agents", agents = {row, …}}`. A row has `issue` (an explicit link) or
+`ident` (an adopted chat), `pane` (absent when closed), `state` (`working`,
+`waiting_input`, `idle` or `exited`), and `cwd?`, `unseen?`, `failed?`,
+`adopted?`, `error?` (why a prompt was not delivered); a closed chat adds
+`ended` (epoch seconds), `resume?` (its session can be opened again) and `key`
+(passed back to resume it). An idle chat is `unseen` until its pane has had
+focus, and `failed` after `agent_finished` reports a failed turn, until it works
+again; both are kept in kv `linear-todo.marks`. It sends when the rows changed or
+4 s passed since the last push, and at once after a Start or Send records a link.
+
+A link is dropped only when this window half saw its pane alive and then missed
+it for 30 s (`Model.linkGone`), or on `pane_closed`; a window that never saw the
+pane leaves it alone. A dropped link moves to kv `linear-todo.ended` and is pushed
+as a closed row. That entry goes when the chat is resumed, a new chat links the
+issue, or after 30 days; without a session id it is kept 24 h. The board does
+not show it once the issue is done or has left the board.
+
+The board picks one row per issue (`Model.chatPick`, the most urgent, `+n` for
+the others) and shows it on Kanban cards, List rows and the Tasks View; a chat
+never changes an issue's State. The board stamps each push; when none came for
+15 s (`Model.AGENTS_TTL`) it drops the chat state, and auto-start and CI watch
+wait until the next push. Adopted chats count for auto-start; CI watch leaves
+them alone entirely (no `gh` call, no message, no Blocked).
 
 The window hands the keys over on `window_start`, 300 ms after load (a reload does
 not fire `window_start`) and after adding or switching a workspace. An event sent
@@ -112,7 +162,9 @@ halves.
 | `linear-todo.view` | `"kanban"`, `"list"` or `"tasks"`. |
 | `linear-todo.mine` | `true` while the Mine toggle is on. |
 | `linear-todo.folded` | `{[stateId] = true}` for collapsed columns / List groups. The Tasks View's Backlog and Done groups are not stored; they start folded. |
-| `linear-todo.links` | `{[issueId] = pane}`: the chat each Start or Send to chat used; written by the window half only. |
+| `linear-todo.links` | `{[issueId] = {pane, session?, cwd?, started?}}`: the chat each Start or Send to chat used; written by the window half only. |
+| `linear-todo.ended` | `{[issueId or identifier] = {at, session?, cwd?, started?, ident?}}`: closed linked chats, kept for Resume up to 30 days (24 h without a session). |
+| `linear-todo.marks` | `{[pane] = "seen" \| "failed"}`: idle chats you have looked at, and chats whose last turn failed. |
 | `linear-todo.folders.<teamId>` | The team's recent Project folders picked on the Tasks View card, most recent first, at most 8. Auto-start and CI watch run in the first. |
 | `linear-todo.autoStarted` | `{[issueId] = epoch}`: issues auto-start has handed over (each starts at most once). |
 | `linear-todo.autoSkipped` | `{[issueId] = updatedAt}` for issues auto-start found not ready (they wait until `updatedAt` changes), or `{[issueId] = epoch}` for blocked ones (checked again after that time). |

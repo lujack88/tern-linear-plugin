@@ -2537,3 +2537,158 @@
 		color: var(--lt-red);
 	}
 }
+
+/* Chat status: the badge on cards and List rows (a dot and the label), the card/row accent, the List's
+   chat column, and the header's summary chips that filter by it. */
+.sf-main[data-surface='plugin.linear-todo.board'] {
+	& .lt-chat,
+	& .lt-chatsum {
+		--lt-chat-k: var(--lt-muted);
+	}
+
+	& .lt-chat[data-kind='running'],
+	& .lt-chatsum[data-kind='running'] { --lt-chat-k: var(--lt-info); }
+
+	& .lt-chat[data-kind='needs'],
+	& .lt-chatsum[data-kind='needs'],
+	& .lt-card[data-chat='needs'],
+	& .lt-row[data-chat='needs'] { --lt-chat-k: var(--lt-warn); }
+
+	& .lt-chat[data-kind='review'],
+	& .lt-chatsum[data-kind='review'],
+	& .lt-card[data-chat='review'],
+	& .lt-row[data-chat='review'] { --lt-chat-k: var(--lt-accent); }
+
+	& .lt-chat[data-kind='failed'],
+	& .lt-chatsum[data-kind='failed'],
+	& .lt-card[data-chat='failed'],
+	& .lt-row[data-chat='failed'],
+	& .lt-chat[data-kind='blocked'],
+	& .lt-chatsum[data-kind='blocked'],
+	& .lt-card[data-chat='blocked'],
+	& .lt-row[data-chat='blocked'] { --lt-chat-k: var(--lt-red); }
+
+	& .lt-chat[data-kind='stopped'],
+	& .lt-chatsum[data-kind='stopped'] { --lt-chat-k: rgb(from var(--lt-red) r g b / 60%); }
+
+	& .lt-chat {
+		flex: 0 1 auto;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		height: 18px;
+		padding: 0 6px;
+		border-radius: 999px;
+		font-size: 11.5px;
+		font-weight: 500;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--lt-chat-k);
+	}
+
+	& .lt-chat::before,
+	& .lt-chatsum::before {
+		content: "";
+		flex: 0 0 auto;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--lt-chat-k);
+	}
+
+	& button.lt-chat:hover {
+		background: rgb(from var(--lt-chat-k) r g b / 12%);
+	}
+
+	/* The Tasks row's line keeps its own look: its glyph already carries the colour. */
+	& .lt-t-agent.lt-chat {
+		height: auto;
+		padding: 0;
+		font-size: inherit;
+	}
+
+	& .lt-t-agent.lt-chat::before {
+		display: none;
+	}
+
+	/* An Issue that waits on you, or that the board stopped, gets a left accent. */
+	& .lt-card[data-chat='needs'],
+	& .lt-card[data-chat='review'],
+	& .lt-card[data-chat='failed'],
+	& .lt-card[data-chat='blocked'] {
+		border-left: 3px solid var(--lt-chat-k);
+	}
+
+	& .lt-row[data-chat='needs']:not([data-sel='true']):not([data-confirm='true']),
+	& .lt-row[data-chat='review']:not([data-sel='true']):not([data-confirm='true']),
+	& .lt-row[data-chat='failed']:not([data-sel='true']):not([data-confirm='true']),
+	& .lt-row[data-chat='blocked']:not([data-sel='true']):not([data-confirm='true']) {
+		box-shadow: inset 2px 0 0 var(--lt-chat-k);
+	}
+
+	/* The List's chat column: one width on every row so the badges line up. */
+	& .lt-chatcell {
+		flex: 0 0 150px;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	& .lt-chatsums {
+		display: flex;
+		flex-direction: row;
+		gap: 4px;
+	}
+
+	& .lt-chatsum {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 5px;
+		height: 24px;
+		border: 1px solid var(--lt-line);
+		border-radius: 6px;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+
+	& .lt-chatsum[data-on='true'] {
+		background: rgb(from var(--lt-chat-k) r g b / 15%);
+		border-color: rgb(from var(--lt-chat-k) r g b / 50%);
+		color: var(--tv-fg);
+	}
+
+	/* The Tasks View's kinds added with the chat status: Idle (seen, nothing to do) and Failed. */
+	& .lt-t-glyph[data-kind='idle']::before {
+		border-color: var(--lt-muted);
+		background: radial-gradient(circle, var(--lt-muted) 30%, transparent 34%);
+	}
+
+	& .lt-t-glyph[data-kind='failed']::before {
+		content: "!";
+		border-color: var(--lt-red);
+		color: var(--lt-red);
+	}
+
+	& .lt-t-agent[data-kind='idle'] { color: var(--lt-muted); }
+	& .lt-t-agent[data-kind='failed'] { color: var(--lt-red); }
+
+	& .lt-tc-badge[data-kind='idle'] {
+		background: rgb(from var(--tv-fg) r g b / 6%);
+		color: var(--lt-muted);
+	}
+
+	& .lt-tc-badge[data-kind='failed'] {
+		background: rgb(from var(--lt-red) r g b / 15%);
+		color: var(--lt-red);
+	}
+
+	& .lt-dt-tools .lt-dt-chat {
+		margin-left: 8px;
+	}
+}
