@@ -299,8 +299,11 @@ local cases: { { name: string, fn: () -> () } } = {
 				end
 				check(find(p, "skill://domain-modeling") ~= nil, i .. ": skill://domain-modeling")
 				check(find(p, "ultrathink") == nil, i .. ": no ultrathink (it lifts a chat on auto thinking to max)")
-				local tail = 'or "Nothing needs you."'
-				check(string.sub(p, -#tail) == tail, i .. ": ends with what still needs me")
+				check(find(p, 'or "Nothing needs you."') ~= nil, i .. ": names what still needs me")
+				local tail = "`Needs you: merge <PR url> (<one-line reason>)`."
+				check(string.sub(p, -#tail) == tail, i .. ": ends with the merge handover line")
+				check(string.find(string.lower(p), "plannotator", 1, true) == nil, i .. ": no plannotator")
+				check(find(p, "/approve") == nil and find(p, "gh pr merge") ~= nil and find(p, "Needs you:") ~= nil, i .. ": I merge risky PRs, no /approve")
 				if multi then
 					for _, want in { "Write ONE plan covering all of them.", "Fixes ENG-4", "Fixes ENG-11" } do
 						check(find(p, want) ~= nil, i .. ": " .. want)

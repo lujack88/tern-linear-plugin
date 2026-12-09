@@ -10,6 +10,11 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.14.0** (2026-12-09): plans no longer wait for you; a reviewer subagent
+approves them. For risky changes (migrations, dependencies, platform files,
+sensitive paths, large PRs) the chat stops before the merge and you merge the
+PR yourself. See [Merging a risky change](#renaming-canceling-starting).
+
 **0.13.0** (2026-12-09): Kanban cards and List rows show the state of the
 issue's chat, the header's status chips count and filter them, and the chat
 opens (or resumes) from every view. See [Linked chats](#linked-chats).
@@ -29,7 +34,7 @@ fixed Linear palette.
 - [Auto-start](#auto-start), [CI watch](#ci-watch) and
   [Cleaning up worktrees](#cleaning-up-worktrees).
 - **Labels ▾** in the selection bar for many issues at once.
-- Plans are reviewed by a subagent, escalating only risky ones to Plannotator; omp's advisor watches the build; bulk Start opens one chat
+- Plans are reviewed by a subagent; omp's advisor watches the build; bulk Start opens one chat
   per issue, and the ticket brief is shorter.
 
 Earlier: **0.8.0** (Start several issues, Send to chat, nested sub-issues, an
@@ -378,16 +383,14 @@ identifier, title, URL, State, priority, assignee, labels and description
   by an open issue, omp stops and asks you. The scope is the issue plus
   anything omp judges related; it names every extra issue in the plan, and the
   plan review approves the scope with the plan.
-- **Hard stops**: omp asks you and waits at five points, and nowhere else:
-  a plan the plan review escalates; the look check, when the plan has one;
-  before a merge whose diff touches a path AGENTS.md lists as sensitive, has a
-  migration that differs from the one you approved in the plan, touches more
-  than 15 files or 500 lines, could not be run in QA, or a reviewer says needs
-  human QA (omp tells you why); whenever the work becomes much larger or
-  riskier than planned; and anything the repo's AGENTS.md says to ask you. A
-  migration is asked about once: its SQL is in the plan, and approving the plan
-  approves writing and applying it. A plan that adds a migration also puts the
-  team's `db` label on its issue.
+- **Hard stops**: omp asks you and waits at six points, and nowhere else:
+  the plan review finds the issue too unclear to plan; the look check, when
+  the plan has one; the PR touches something the repo's AGENTS.md says you
+  merge yourself (omp hands over and stops; it never runs `gh pr merge` on it);
+  omp could not run the change in QA, or a reviewer says it needs
+  human QA (omp tells you why); the work becomes much larger or riskier than
+  planned; and anything the repo's AGENTS.md says to ask you. A plan that adds
+  a migration also puts the team's `db` label on its issue.
 
 Then four steps:
 
@@ -399,19 +402,21 @@ Then four steps:
    check (up to 3 visual
    variants) is needed, and writes the plan to `.plans/<ID>.md`. A generic `task` subagent (your `task`
    model role) reviews it against the issue and AGENTS.md and answers approve,
-   revise (at most 2 rounds) or escalate. It escalates plans that change
-   migrations, auth, payments, RLS, security-definer SQL, dependencies or platform files, touch
-   more than 15 files, or rest on an unclear issue. Only an escalated plan opens
-   in Plannotator beside the chat: approve it, or annotate it and send it back.
-   Nothing is implemented before approval; then it writes the domain-modeling
-   docs.
+   revise (at most 2 rounds, then omp goes on and notes the open points in the
+   PR) or ask (the issue is too unclear). It also lists, one line each, what
+   you will merge yourself: a migration with its SQL, a dependency, a platform
+   file, a sensitive path, more than 15 files. A migration is applied to the
+   team's test database for QA, and to production only when you reply `apply`
+   in the chat, before you merge. Nothing is implemented before
+   the review approves; then omp writes the domain-modeling docs.
 2. **Build**: omp moves the issue(s) to In Progress, comments the plan, and
    works in its own git worktree from fresh `origin/main` on Linear's branch
    name. Implementation goes to task subagents (parallel for independent
    slices), each result verified. The chat runs with `task.prewalk` on, so
    each generic task subagent plans on your `task` model role and hands off
    to your `smol` role at its first edit (skipped when both are the same
-   model). omp opens a PR titled `ID: title` with Summary, `Fixes ID`, Risk,
+   model). omp opens a PR titled `ID: title` with Summary, `Fixes ID`, Needs
+   your merge (the plan review's list, when it has one), Risk,
    How to revert, Review and Testing; with a look check it opens a draft, shows you the Vercel preview
    variants and iterates on your preview comments.
 3. **Ship**: omp comments the PR link and moves the issue(s) to In Review.
@@ -423,18 +428,28 @@ Then four steps:
    (generic reviewers run on Sonnet 5.5, the security reviewer on Opus 5.5,
    both on `auto` thinking, set in `plan-mode.yml`); one round. Every reviewer
    also checks the work against
-   the approved plan, AGENTS.md and the QA evidence, and every finding goes in
+   the plan, AGENTS.md and the QA evidence, and every finding goes in
    the PR's Review section, fixed or dismissed with a reason. omp turns the
    acceptance criteria into a QA
    checklist and hands it to a `sonic` subagent, which returns only a
    pass/fail table (re-run for failed rows after fixes) that goes in the PR.
-   omp merges once PR checks pass, unless a hard stop applies. After the merge
+   omp merges once the checks pass, unless a hard stop applies. After the merge
    it hands the issue(s) to the QA owner named in AGENTS.md, if any, with a
    checklist of only what CI and the QA table can't prove, and removes the
    worktree.
 4. **Handover**: omp reports what changed, the PR link, the QA table and any
    reviewer findings it did not fix, ending with one line: what still needs
-   you, or "Nothing needs you."
+   you, or "Nothing needs you." Stopped for your merge, that line reads
+   `Needs you: merge <PR url> (<reason>)`.
+
+**Merging a risky change**: when the diff adds a migration, a dependency or a
+platform file, touches a sensitive path or a rule file (AGENTS.md, REVIEW.md,
+`.agents/`, `.github/`), or is larger than 15 files or 500 changed lines, omp
+stops once the checks are green and hands over with the PR link. You merge it.
+For a migration, reply `apply` in the chat first, so the schema is in place
+when the code deploys. The list lives in the repo's AGENTS.md, which omp
+follows; nothing in GitHub prevents omp from merging, since it runs with your
+login.
 
 skill://domain-modeling must be installed where omp finds it. Linear updates need a
 Linear tool (e.g. the Linear MCP) in that chat. The chat runs in the board
@@ -530,7 +545,7 @@ read.
 Auto-start runs only while a Board is open, after each sync. The chat starts
 exactly as **▷ Start** does: its own tab in the workspace's Tern session and plan
 review, but you stay where you are. It stops
-only at an escalated plan and the hard stops. It runs in the team's project
+only at the hard stops. It runs in the team's project
 folder: its most recent Start folder, else the folder of a chat linked to one of
 its issues. With neither, it starts nothing and the chip reads `Auto · no folder`:
 Start one issue from a Tasks View card with its Project picked.

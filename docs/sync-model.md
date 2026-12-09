@@ -33,8 +33,8 @@ chat's first message (`Model.startPrompt`). The window answers with
 `{act = "started"}`, takes and clears the kv entry, and opens an omp chat per item
 in the item's `cwd`, else the board pane's cwd, else `~`. The command is
 `Model.startCommand`: `omp --config <plugin dir>/plan-mode.yml`. There is no plan
-mode and no advisor: a `task` subagent reviews the plan, only an escalated plan
-opens in Plannotator, and risk-sized reviewers check the PR before merge. The
+mode and no advisor: a `task` subagent reviews the plan, you merge risky PRs
+yourself (the brief's hard stop 3, from the repo's AGENTS.md), and risk-sized reviewers check the PR before merge. The
 overlay sets `defaultThinkingLevel: xhigh`, `task.prewalk` and the reviewer
 models (`task.agentModelOverrides`, each `provider/model:auto`: reviewers set no
 level of their own and would inherit xhigh) for this chat only; plus
@@ -138,7 +138,8 @@ the others) and shows it on Kanban cards, List rows and the Tasks View; a chat
 never changes an issue's State. The board stamps each push; when none came for
 15 s (`Model.AGENTS_TTL`) it drops the chat state, and auto-start and CI watch
 wait until the next push. Adopted chats count for auto-start; CI watch leaves
-them alone entirely (no `gh` call, no message, no Blocked).
+them alone entirely (no `gh` call, no message, no Blocked). A failed check in
+`Model.HUMAN_CHECKS` (`platform-guard`) stores a `gate` entry and blocks the issue.
 
 The window hands the keys over on `window_start`, 300 ms after load (a reload does
 not fire `window_start`) and after adding or switching a workspace. An event sent

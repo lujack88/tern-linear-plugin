@@ -2,6 +2,18 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.14.0 — 2026-12-09
+
+### Changed
+
+- Plans are no longer approved by you: a reviewer subagent approves them, and
+  nothing opens in Plannotator. The chat asks you only when the issue is too
+  unclear to plan.
+- For risky changes (migrations, dependencies, platform files, sensitive paths,
+  rule files, large PRs) the chat stops before the merge and hands over with
+  `Needs you: merge <PR>`; you merge it yourself. A production migration is
+  applied when you reply `apply` in the chat.
+
 ## 0.13.1 — 2026-12-09
 
 ### Changed
