@@ -10,6 +10,10 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.16.0** (2026-12-11): when a repo's AGENTS.md names a notes vault (such as an
+Obsidian vault), board chats search it before asking you and keep a note per chat
+there, as AGENTS.md describes.
+
 **0.14.0** (2026-12-09): plans no longer wait for you; a reviewer subagent
 approves them. For risky changes (migrations, dependencies, platform files,
 sensitive paths, large PRs) the chat stops before the merge and you merge the

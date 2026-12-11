@@ -298,6 +298,7 @@ local cases: { { name: string, fn: () -> () } } = {
 					at = s or at
 				end
 				check(find(p, "skill://domain-modeling") ~= nil, i .. ": skill://domain-modeling")
+				check(find(p, "Notes vault:") ~= nil and find(p, "vault chat note") ~= nil, i .. ": searches and updates the notes vault")
 				check(find(p, "ultrathink") == nil, i .. ": no ultrathink (it lifts a chat on auto thinking to max)")
 				check(find(p, 'or "Nothing needs you."') ~= nil, i .. ": names what still needs me")
 				local tail = "`Needs you: merge <PR url> (<one-line reason>)`."

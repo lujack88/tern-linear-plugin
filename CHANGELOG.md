@@ -2,6 +2,15 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.16.0 — 2026-12-11
+
+### Changed
+
+- The brief has a notes-vault step. When the repo's AGENTS.md names a notes
+  vault, the chat searches it for context before asking you, follows its folder
+  rules, and writes or updates the chat note AGENTS.md describes before its
+  final message. Repos without a vault are unaffected.
+
 ## 0.14.0 — 2026-12-09
 
 ### Changed
