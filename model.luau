@@ -894,6 +894,43 @@ function M.chatLabel(kind: string?): string?
 	return CHAT_LABELS[kind or ""]
 end
 
+-- kv `chats` rows, for programs outside Tern (docs/sync-model.md): the window half's chat rows that
+-- have a pane, by pane, each with the kind the board shows (`ci`: kv `ci`) and its pane's title.
+export type ChatRow = { pane: number, kind: string, title: string?, cwd: string?, issue: string?, ident: string? }
+function M.chatExport(rows: { any }, ci: { [string]: any }?, titles: { [number]: string }): { ChatRow }
+	local out: { ChatRow } = {}
+	for _, r in rows do
+		if r.pane then
+			local held = r.issue and ci and ci[r.issue]
+			table.insert(out, {
+				pane = r.pane,
+				kind = if held and held.blocked then "blocked" else M.agentKind(r.state, r.unseen, r.failed) or "stopped",
+				title = titles[r.pane],
+				cwd = r.cwd,
+				issue = r.issue,
+				ident = r.ident,
+			})
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.pane ~= b.pane then
+			return a.pane < b.pane
+		end
+		return (a.issue or a.ident or "") < (b.issue or b.ident or "")
+	end)
+	return out
+end
+
+-- `title` when it is a chat's own name, which omp starts with an icon (a private-use character); nil
+-- for any other pane title, such as the command the chat is running.
+function M.chatName(title: string?): string?
+	local ok, cp = pcall(utf8.codepoint, title or "", 1)
+	if ok and type(cp) == "number" and ((cp >= 0xE000 and cp <= 0xF8FF) or cp >= 0xF0000) then
+		return title
+	end
+	return nil
+end
+
 -- `resume`: the chat is closed and its omp session can be opened again. A blocked Issue's line is
 -- M.blockedLine's.
 function M.agentLine(kind: string?, seconds: number?, resume: boolean?): string?

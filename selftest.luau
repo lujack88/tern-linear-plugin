@@ -541,6 +541,34 @@ local cases: { { name: string, fn: () -> () } } = {
 		end,
 	},
 	{
+		name = "chatExport",
+		fn = function()
+			local out = Model.chatExport({
+				{ issue = "i1", pane = 7, state = "idle", unseen = true, cwd = "C:/app" },
+				{ issue = "i2", pane = 8, state = "working" },
+				{ ident = "ENG-3", adopted = true, pane = 9, state = "idle", failed = true },
+				{ issue = "i4", state = "exited", ended = 100, key = "i4", resume = true },
+				{ pane = 5, state = "waiting_input" },
+			}, { i2 = { blocked = "CI failed" } }, { [7] = "One", [5] = "Loose" })
+			check(#out == 4, "a closed chat has no row")
+			check(out[1].pane == 5 and out[1].kind == "needs" and out[1].title == "Loose" and out[1].issue == nil, "a chat of no Issue")
+			check(out[2].pane == 7 and out[2].kind == "review" and out[2].issue == "i1" and out[2].cwd == "C:/app" and out[2].title == "One", "linked")
+			check(out[3].pane == 8 and out[3].kind == "blocked", "the CI watch's block wins")
+			check(out[4].ident == "ENG-3" and out[4].kind == "failed" and out[4].title == nil, "adopted")
+			check(#Model.chatExport({}, nil, {}) == 0, "none")
+		end,
+	},
+	{
+		name = "chatName",
+		fn = function()
+			check(Model.chatName("\u{F0724} TOKEN: tokens") == "\u{F0724} TOKEN: tokens", "an icon from the upper private-use plane")
+			check(Model.chatName("\u{ED53} STRIPE: tickets") ~= nil, "an icon from the lower one")
+			check(Model.chatName("C:\\Windows\\system32\\cmd.exe") == nil and Model.chatName("omp") == nil, "a running command")
+			check(Model.chatName("é accent") == nil and Model.chatName("") == nil and Model.chatName(nil) == nil, "no icon")
+			check(Model.chatName("\xF3\xB0") == nil, "broken UTF-8")
+		end,
+	},
+	{
 		name = "chatIdents",
 		fn = function()
 			local function got(tab: string?, title: string?, first: string?): string

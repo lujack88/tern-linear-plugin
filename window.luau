@@ -283,6 +283,9 @@ local function identsOf(cx: WindowCx, a: AgentBlock, tabName: string?, title: st
 end
 
 local lastSig, lastSent = "", 0
+local lastChats, lastChatsAt = "", -math.huge
+-- Each chat pane's last own name (Model.chatName), shown while a command it runs holds the title.
+local chatNames: { [number]: string } = {}
 
 -- Sends the boards one row per chat of an Issue ({issue | ident, pane?, state, …}; docs/sync-model.md)
 -- when the rows changed, 4 s passed or `force`: the linked chats, the chats that name an Issue
@@ -371,12 +374,16 @@ local function pushAgents(cx: WindowCx, force: boolean?, deep: boolean?)
 		end
 	end
 	local nowAdopted: { [number]: { idents: { string }, cwd: string? } } = {}
+	-- The chats of no Issue: kv `chats` lists them, the boards do not.
+	local loose: { { [string]: any } } = {}
 	for pane, a in agents do
 		if not linked[pane] then
 			gone(pane)
 			local p = info[pane]
 			local idents = identsOf(cx, a, if p and p.tab then tabNames[p.tab] else nil, if p then str(p.title) else nil, deep == true)
-			if #idents > 0 then
+			if #idents == 0 then
+				table.insert(loose, { pane = pane, state = a.state, cwd = str(a.cwd) })
+			else
 				nowAdopted[pane] = { idents = idents, cwd = str(a.cwd) }
 				table.insert(want, pane)
 			end
@@ -443,6 +450,31 @@ local function pushAgents(cx: WindowCx, force: boolean?, deep: boolean?)
 	if force or sig ~= lastSig or now - lastSent >= 4000 then
 		lastSig, lastSent = sig, now
 		send(cx, boards, { ev = "action", act = "agents", agents = tern.json.array(list) })
+	end
+	-- kv `chats`: every open chat for programs outside Tern, written when a row changed and each
+	-- minute, so a reader takes an old `at` as "no board is open".
+	local rows = table.clone(list)
+	table.move(loose, 1, #loose, #rows + 1, rows)
+	local titles: { [number]: string } = {}
+	for pane, p in info do
+		local title = str(p.title)
+		chatNames[pane] = Model.chatName(title) or chatNames[pane]
+		titles[pane] = (chatNames[pane] or title) :: any
+	end
+	for pane in chatNames do
+		if not info[pane] then
+			chatNames[pane] = nil
+		end
+	end
+	local chats = Model.chatExport(rows, kvGet(P .. "ci"), titles)
+	local chatParts: { string } = {}
+	for _, c in chats do
+		table.insert(chatParts, table.concat({ tostring(c.pane), c.kind, c.title or "", c.cwd or "", c.issue or "", c.ident or "" }, ":"))
+	end
+	local chatSig = table.concat(chatParts, "|")
+	if chatSig ~= lastChats or now - lastChatsAt >= 60000 then
+		lastChats, lastChatsAt = chatSig, now
+		kvSet(P .. "chats", { at = nowS, rows = tern.json.array(chats) })
 	end
 	if deep then
 		resolveSessions(want)
