@@ -2,6 +2,15 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.17.0 — 2026-12-11
+
+### Added
+
+- The board writes every open omp chat and its state (Working, Needs you, Ready
+  for you…) to its key/value store as `linear-todo.chats`, so a program outside
+  Tern (such as an Obsidian dashboard) can list them. Chats that belong to no
+  issue are included. It is written only while a board pane is open.
+
 ## 0.16.0 — 2026-12-11
 
 ### Changed

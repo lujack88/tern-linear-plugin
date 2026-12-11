@@ -10,6 +10,10 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.17.0** (2026-12-11): the board also writes every open chat and its state to
+`kv.json` (`linear-todo.chats`), for dashboards outside Tern. See
+[docs/sync-model.md](docs/sync-model.md#stored-state).
+
 **0.16.0** (2026-12-11): when a repo's AGENTS.md names a notes vault (such as an
 Obsidian vault), board chats search it before asking you and keep a note per chat
 there, as AGENTS.md describes.
