@@ -567,6 +567,7 @@ local function brief(entries: { StartEntry }): string
 
 - Fetch {fetch} from Linear (get_issue, list_comments): comments, attachments, sub-issues, parent, blockers, gitBranchName; the text above may be stale. If {any} is Done, Canceled or blocked by an open issue, stop and ask me.
 - Scope: {scope} plus anything related; name every extra issue in the plan.
+- Notes vault: if the repo's AGENTS.md names one, search it for context before asking me, and follow its folder rules.
 
 ## Hard stops: ask me and wait. Nothing else needs my input.
 
@@ -604,7 +605,7 @@ local function brief(entries: { StartEntry }): string
 
 ## 4. Handover
 
-Report what changed, the PR link, the QA table and unfixed findings. End your final message with one line: what still needs me, or "Nothing needs you." Stopped for my merge: that line is exactly `Needs you: merge <PR url> (<one-line reason>)`.]==], "{(%w+)}", subs))
+Before your final message, write or update the vault chat note AGENTS.md describes, if any: decisions, changes with the PR link, open items. Report what changed, the PR link, the QA table and unfixed findings. End your final message with one line: what still needs me, or "Nothing needs you." Stopped for my merge: that line is exactly `Needs you: merge <PR url> (<one-line reason>)`.]==], "{(%w+)}", subs))
 end
 
 -- URL, State, Priority, Assignee and Labels of `issue`, one "- " line each; unset ones are left out.
