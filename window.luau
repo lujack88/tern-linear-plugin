@@ -3,6 +3,7 @@
 -- team each). Injects the keys into board blocks (secrets are window-only), which then poll
 -- and edit Linear.
 
+local Chats = require("./chats")
 local Linear = require("./linear")
 local Model = require("./model")
 local Selftest = require("./selftest")
@@ -614,6 +615,28 @@ local function answer(cx: WindowCx)
 	end
 end
 
+-- The Issue the Chats board asked for while no board was open: sent once the new board has its key.
+local pendingIssue: { id: string, at: number }? = nil
+
+local function deliverIssue(cx: WindowCx)
+	local want = pendingIssue
+	if not want then
+		return
+	elseif tern.now() - want.at > 15000 then
+		pendingIssue = nil
+		return
+	end
+	for _, p in cx.session:panes() do
+		-- Its own title, not a request sentinel (they end in "…"): the block is up and has its key.
+		local t = str(p.title)
+		if p.block == BLOCK and t and string.sub(t, 1, #"Linear · ") == "Linear · " and string.sub(t, -#"…") ~= "…" then
+			pendingIssue = nil
+			send(cx, { p.pane }, { ev = "action", act = "open", value = want.id })
+			return
+		end
+	end
+end
+
 local sampling = false
 
 -- Once per window VM, every second: the keys for boards that ask, and the chats' states. The timer
@@ -627,6 +650,7 @@ local function sample()
 		tern.timer(1000, tick)
 		if cx then
 			pcall(answer, cx)
+			pcall(deliverIssue, cx)
 			pcall(pushAgents, cx, false, true)
 		end
 	end
@@ -1063,6 +1087,8 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 			resume(cx, req.resume)
 		elseif type(req) == "table" and type(req.unlink) == "table" then
 			unlink(cx, req.unlink)
+		elseif type(req) == "table" and req.chats == true then
+			Chats.open(cx, "tab")
 		end
 		return
 	end
@@ -1175,7 +1201,8 @@ local function cleanup(cx: WindowCx)
 	pcall(cx.layout.focus, cx.layout, panes[1])
 end
 
-local function openBoard(cx: WindowCx)
+-- `how`: where a new board opens; the Chats board asks for a tab, so the two are not squeezed side by side.
+local function openBoard(cx: WindowCx, how: How?)
 	local panes = boardPanes(cx)
 	if #panes > 0 then
 		-- Reveal it: a parked board (Park pane) is otherwise out of sight; focus deals it from the deck.
@@ -1185,9 +1212,91 @@ local function openBoard(cx: WindowCx)
 		return
 	end
 	-- The new board asks for its key (Model.KEY_TITLE).
-	if not cx:new_block(BLOCK, {}, "beside") then
+	if not cx:new_block(BLOCK, {}, how or "beside") then
 		cx:toast("error", "Could not open the Linear board")
 	end
+end
+
+-- Chats board ---------------------------------------------------------------
+
+local issueIndex: { [string]: any } = {}
+local issueIndexAt = -math.huge
+
+-- Every workspace's cached Issues by id and by identifier.
+-- shortcut: re-read every 30 s, so a badge's State can lag a sync by that long; index on the board's sync if it matters.
+local function cachedIssues(): { [string]: any }
+	local now = tern.now()
+	if now - issueIndexAt >= 30000 then
+		issueIndex, issueIndexAt = {}, now
+		for _, w in workspaces() do
+			local c = kvGet(P .. "cache." .. w.teamId)
+			for _, i in if type(c) == "table" and type(c.issues) == "table" then c.issues else {} do
+				if type(i) == "table" and type(i.id) == "string" and type(i.identifier) == "string" then
+					issueIndex[i.id], issueIndex[i.identifier] = i, i
+				end
+			end
+		end
+	end
+	return issueIndex
+end
+
+-- pane → the Issue its chat is about: the linked one, else the first it names (as the boards adopt it).
+Chats.issues = function(cx: WindowCx): { [number]: Chats.Issue }
+	local out: { [number]: Chats.Issue } = {}
+	local cache = cachedIssues()
+	local function put(pane: number, key: string)
+		local i = cache[key]
+		if i then
+			local st = if type(i.state) == "table" then i.state else {}
+			out[pane] = { ident = i.identifier, id = i.id, teamId = if type(i.team) == "table" then str(i.team.id) else nil, title = str(i.title), state = str(st.name), stype = str(st.type) }
+		elseif string.match(key, "^%u[%u%d]*%-%d+$") then
+			out[pane] = { ident = key }
+		end
+	end
+	local linked: { [number]: boolean } = {}
+	for id, l in links() do
+		linked[l.pane] = true
+		put(l.pane, id)
+	end
+	local info: { [number]: PaneInfo } = {}
+	for _, p in cx.session:panes() do
+		info[p.pane] = p
+	end
+	local tabNames: { [number]: string? } = {}
+	for _, t in cx.session:tabs() do
+		tabNames[t.id] = str(t.name)
+	end
+	local off = unlinked()
+	for _, a in cx.agents:list() do
+		if not linked[a.pane] then
+			local p = info[a.pane]
+			local ident = Model.identsLeft(identsOf(cx, a, if p and p.tab then tabNames[p.tab] else nil, if p then str(p.title) else nil, false), off[paneKey(a.pane)])[1]
+			if ident then
+				put(a.pane, ident)
+			end
+		end
+	end
+	return out
+end
+
+Chats.openBoard = function(cx: WindowCx)
+	openBoard(cx, "tab")
+end
+
+Chats.openIssue = function(cx: WindowCx, issue: Chats.Issue)
+	local s = active()
+	if not issue.id or not s or issue.teamId ~= s.teamId then
+		cx:toast("info", issue.ident .. " is not on the board's team", "Linear: switch workspace shows it")
+		return
+	end
+	local panes = boardPanes(cx)
+	if #panes == 0 then
+		pendingIssue = { id = issue.id, at = tern.now() }
+		openBoard(cx, "tab")
+		return
+	end
+	cx.layout:focus(panes[1])
+	send(cx, { panes[1] }, { ev = "action", act = "open", value = issue.id })
 end
 
 local function syncNow(cx: WindowCx)
@@ -1225,7 +1334,9 @@ local function selftest(cx: WindowCx)
 	end
 end
 
-tern.command({ id = "open", title = "Linear: open board", group = GROUP, icon = ICON, run = openBoard })
+tern.command({ id = "open", title = "Linear: open board", group = GROUP, icon = ICON, run = function(cx: WindowCx)
+	openBoard(cx)
+end })
 tern.command({ id = "now", title = "Linear: sync now", group = GROUP, icon = ICON, run = syncNow })
 tern.command({ id = "add", title = "Linear: add workspace", group = GROUP, icon = ICON, run = addWorkspace })
 tern.command({ id = "switch", title = "Linear: switch workspace", group = GROUP, icon = ICON, run = switchWorkspace })

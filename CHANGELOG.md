@@ -2,6 +2,23 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.20.0 — 2026-12-21
+
+### Added
+
+- **The Chats board** (`Linear: open chats board`, or **Chats** in the board's
+  header): every open omp chat in a column by its state (Working, Needs you,
+  Done, Idle), whether it has an issue or not. A card shows the chat's issue and
+  State, omp's todo progress and its subagents. Click the card to jump to the
+  chat, or the issue badge to open the issue on the board. Hover a card to peek
+  at its last messages. It was the separate `omp-kanban` plugin.
+- From the Chats board you can reply to, interrupt and stop chats, start a new
+  one, send one message to every idle chat (**Broadcast**), and queue prompts
+  that start as slots free up (**Queued**, **Fan-out**, **Max**).
+- **List** on the Chats board draws the same chats as rows grouped by state.
+- A chat that starts waiting on you posts a system notification while the
+  Chats board is open.
+
 ## 0.19.0 — 2026-12-12
 
 ### Added

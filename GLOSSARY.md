@@ -35,3 +35,11 @@ _Avoid_: failed, stuck
 **Linked chat**:
 The omp chat working on an Issue: linked by Start or Send to chat, or picked up because its first message, tab name or title names the Issue.
 _Avoid_: session (Tern's and omp's word), agent, thread
+
+**Chats board**:
+The pane showing every open omp chat by its state, linked to an Issue or not.
+_Avoid_: Kanban (a View of the Board), omp Kanban, orchestrator
+
+**Queued prompt**:
+A prompt on the Chats board that becomes a chat once a slot is free. It belongs to no Issue.
+_Avoid_: Backlog (a State), task, Auto-start (which starts Issues)

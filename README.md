@@ -10,6 +10,10 @@ step with Linear while that pane exists.
 
 ## What's new
 
+**0.20.0** (2026-12-21): the [Chats board](#the-chats-board) shows every open omp
+chat by state, with its issue, todo progress and subagents, and lets you reply
+to, stop, start and queue chats. It replaces the separate `omp-kanban` plugin.
+
 **0.17.0** (2026-12-11): the board also writes every open chat and its state to
 `kv.json` (`linear-todo.chats`), for dashboards outside Tern. See
 [docs/sync-model.md](docs/sync-model.md#stored-state).
@@ -533,6 +537,48 @@ While at least one issue is selected, a bar at the bottom shows how many and:
 One undo (the undo bar or `Ctrl+Z`) reverts the whole bulk edit. The selection
 stays after a Status, Priority or Assignee change, as in Linear.
 
+## The Chats board
+
+**Linear: open chats board**, or **Chats** in the Board's header, opens a second
+pane in its own tab: every open omp chat, in a column by its state.
+
+| Column | Chats in it |
+| --- | --- |
+| **Working** | A turn is running. |
+| **Needs you** | The chat is waiting for your answer. |
+| **Done** | Its turn ended while you were looking elsewhere (red when it failed). Looking at the chat moves it to Idle. |
+| **Idle** | Everything else, exited chats included. |
+| **Queued** | Queued prompts: not chats yet. |
+
+A card shows the chat's name, model and last message. Working and Needs you
+cards also show omp's todo list and its subagents. A chat about an issue (a
+[linked chat](#linked-chats), or one whose tab or title names the issue) shows
+the issue's identifier and State as a badge.
+
+- Click a card to jump to the chat. Click its issue badge to open the issue on
+  the Board; an issue of another workspace says so instead.
+- Hover a card to peek at its last four messages, full todo list and subagents.
+  **Peek** pins them in the card.
+- **Interrupt**, **Reply**, **Follow-up** and **Stop** act on the chat. Stop
+  closes it and asks first.
+
+The bar at the bottom:
+
+- **New chat** starts a chat from a prompt, in a folder you pick.
+- **Broadcast** sends one message to every idle chat.
+- **Fan-out** starts a planner chat that splits a goal into Queued prompts.
+- **Max** sets how many chats may be working or waiting before Queued prompts
+  wait (1–20, default 3). A Queued prompt starts on its own while fewer are.
+  This is separate from [auto-start](#auto-start), which starts issues.
+- **List** draws the same chats as rows grouped by state; **Columns** goes back.
+- **Issues** opens the Board.
+
+While the Chats board is open, a chat that starts waiting on you posts a system
+notification (a toast while Tern is in front).
+
+Done is remembered per window and forgotten when the plugin reloads. With two
+Tern windows open, both can start the same Queued prompt in rare cases.
+
 ## Auto-start
 
 The Board can start a chat for an issue without a click. An issue qualifies
@@ -623,6 +669,8 @@ reason. `↻` or `r` checks again; `Esc` goes back. It never runs on its own.
 | Command | What it does |
 | --- | --- |
 | `Linear: open board` | Opens the board pane; if one is already open, re-keys it and syncs it now. |
+| `Linear: open chats board` | Opens the Chats board in its own tab, or moves an open one there. |
+| `Linear: open chats board beside` | Opens the Chats board beside the focused pane. |
 | `Linear: sync now` | Syncs the open board immediately. |
 | `Linear: add workspace` | Pastes an API key and picks the team; adds the workspace or replaces its key and team. |
 | `Linear: switch workspace` | Picks the workspace the board shows. |

@@ -2700,3 +2700,62 @@
 		margin-left: 8px;
 	}
 }
+
+/* Chats board (chats.luau): a canvas, styled by role. Each column and card paints with its
+   tone color (--tc): blue working, yellow needs you, green done, grey idle. */
+
+/* The pane itself: a backdrop the board fills top to bottom. */
+.sf-main:has(> [data-role='lt-chats']) {
+	display: flex;
+	flex-direction: column;
+	background: var(--bg-2);
+}
+
+[data-role='lt-chats'] {
+	flex: 1 0 auto;
+	padding: 10px;
+	font-family: var(--sans);
+
+	[data-role='ltc-col'] {
+		padding: 10px;
+		border-radius: 12px;
+		background: color-mix(in srgb, var(--tc) 10%, var(--bg-3));
+		box-shadow: inset 0 3px 0 0 var(--tc), inset 0 0 0 1px rgb(from var(--tc) r g b / 18%);
+	}
+
+	[data-role='ltc-head'] {
+		padding: 2px 2px 6px;
+		color: var(--tc);
+		font-weight: 600;
+		font-size: 13px;
+	}
+
+	.ltc-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--tc);
+		box-shadow: 0 0 0 3px rgb(from var(--tc) r g b / 22%);
+	}
+
+	[data-role='ltc-card'] {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: none;
+		cursor: pointer;
+		background: color-mix(in srgb, var(--tc) 14%, var(--sf-card-bg));
+		box-shadow: inset 3px 0 0 0 var(--tc), inset 0 0 0 1px rgb(from var(--tc) r g b / 28%);
+		transition: background 120ms, transform 120ms;
+	}
+
+	/* Queued prompts have no chat to jump to. */
+	[data-role='ltc-col'][data-tone='neutral'] [data-role='ltc-card'] {
+		cursor: default;
+	}
+
+	[data-role='ltc-card']:hover {
+		background: color-mix(in srgb, var(--tc) 24%, var(--sf-card-bg));
+		transform: translateY(-1px);
+	}
+}

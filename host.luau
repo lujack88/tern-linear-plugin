@@ -2310,6 +2310,10 @@ local function act(state: State, name: string, value: string, cx: BlockCx)
 		end
 	elseif name == "chat" then
 		openChat(state, value)
+	elseif name == "chats-board" then
+		-- Only the window half opens canvases: it takes this with the focus request.
+		kvSet("linear-todo.focus", { chats = true })
+		state.focusing = true
 	elseif name == "tdone" then
 		toggleDone(state, value)
 	elseif name == "tback" then
@@ -3332,6 +3336,7 @@ local function header(state: State, count: number): { Node }
 				el("span", "ws-team", "team", { class = "lt-ws-team", text = s.teamKey .. " ▾" }),
 			} else { el("span", "ws-name", "name", { class = "lt-ws-name", text = if s then s.teamKey .. " ▾" else "Linear ▾" }) }),
 			el("div", "tabs", "tabs", { class = "lt-tabs" }, { tab(state, "kanban", "Kanban"), tab(state, "list", "List"), tab(state, "tasks", "Tasks") }),
+			el("button", "chats", "chats", { class = "lt-tab", text = "Chats", title = "Open the Chats board", actions = { click = "chats-board" } }),
 			el("button", "mine", "mine", {
 				class = "lt-tab lt-mine",
 				text = "Mine",

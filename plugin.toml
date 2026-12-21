@@ -1,8 +1,8 @@
 schema = 1
 id = "linear-todo"
 name = "Linear Taskboard"
-version = "0.19.0"
-description = "A Linear-style Kanban, List and Tasks board of a Linear team's issues, across your Linear workspaces."
+version = "0.20.0"
+description = "A Linear-style Kanban, List and Tasks board of a Linear team's issues, across your Linear workspaces, and a board of your omp chats."
 icon = "check"
 host = "host.luau"
 window = "window.luau"
