@@ -284,7 +284,7 @@ local cases: { { name: string, fn: () -> () } } = {
 				{ Model.contextPrompt({ e }), false },
 				{ Model.contextPrompt({ e, e2 }), true },
 			}
-			local heads = { "## Before you start", "## Hard stops", "## 1. Plan", "## 2. Build", "## 3. Ship", "## 4. Handover" }
+			local heads = { "## Before you start", "## Hard stops", "## Unattended", "## 1. Plan", "## 2. Build", "## 3. Ship", "## 4. Handover" }
 			local function find(p: string, s: string, from: number?): number?
 				return (string.find(p, s, from or 1, true))
 			end
@@ -305,6 +305,8 @@ local cases: { { name: string, fn: () -> () } } = {
 				check(string.sub(p, -#tail) == tail, i .. ": ends with the merge handover line")
 				check(string.find(string.lower(p), "plannotator", 1, true) == nil, i .. ": no plannotator")
 				check(find(p, "/approve") == nil and find(p, "gh pr merge") ~= nil and find(p, "Needs you:") ~= nil, i .. ": I merge risky PRs, no /approve")
+				check(find(p, "A blocker with an open PR: stack on it.") ~= nil and find(p, "blocked by an open issue") == nil, i .. ": stacks on an open blocker's PR")
+				check(find(p, "Applies when " .. (if multi then "every issue has" else "the issue has") .. " the `agent` label. Never ask and never wait.") ~= nil, i .. ": unattended rule")
 				if multi then
 					for _, want in { "Write ONE plan covering all of them.", "Fixes ENG-4", "Fixes ENG-11" } do
 						check(find(p, want) ~= nil, i .. ": " .. want)
@@ -655,6 +657,26 @@ local cases: { { name: string, fn: () -> () } } = {
 		end,
 	},
 	{
+		name = "matches",
+		fn = function()
+			local one = { identifier = "FIX-192", title = "Give tradespeople a free-job token" }
+			check(Model.issueMatches(one, "fix-192") and Model.issueMatches(one, "192") and Model.issueMatches(one, "TOKEN give"), "identifier, number, title words in any order")
+			check(not Model.issueMatches(one, "193") and not Model.issueMatches(one, "token refund"), "every word must match")
+			local shown = 0
+			for _, col in Model.columns({ issue(1, "todo", { title = "Alpha" }), issue(2, "todo", { title = "Beta" }), issue(3, "prog", { title = "Alphabet" }) }, STATES, {}, { query = "alpha" }) do
+				shown += #col.issues
+			end
+			check(shown == 2, "columns keep only the matches")
+		end,
+	},
+	{
+		name = "identsLeft",
+		fn = function()
+			check(table.concat(Model.identsLeft({ "FIX-1", "FIX-2" }, { ["FIX-1"] = true }), ",") == "FIX-2", "the unlinked Issue is left out")
+			check(table.concat(Model.identsLeft({ "FIX-1", "FIX-2" }, nil), ",") == "FIX-1,FIX-2", "nothing unlinked")
+		end,
+	},
+	{
 		name = "linkCheck",
 		fn = function()
 			check(Model.linkCheck("a", "a", true) == "keep" and Model.linkCheck("a", nil, true) == "keep", "same, or unknown")
@@ -825,6 +847,8 @@ local cases: { { name: string, fn: () -> () } } = {
 				.. "## Acceptance criteria\n\n- [ ] `/terms` and `/privacy` show the final documents."
 			check(Model.notReady(fix111) == "open question: Fill in the contact address. Fixit has none on file.", "FIX-111: " .. tostring(Model.notReady(fix111)))
 			check(Model.notReady("- [ ] Shows the price\n\nPrice: TBD") == "open question: Price: TBD", "TBD")
+			check(Model.notReady("## Decisions\n\nPatryk: not asked\n- 15% fee\n\n- [ ] x") == "open question: Patryk: not asked", "owner not asked")
+			check(Model.notReady("## Decisions\n\nPatryk: yes (12 Dec)\n- Nobody is not asked twice\n\n- [ ] x") == nil, "owner asked")
 			check(Model.notReady("1. Decide the copy\n- [ ] x") == "open question: Decide the copy", "numbered")
 			check(Model.notReady("- [ ] Confirm button books the job\n- [ ] Confirmation email arrives\nThe confirmed state stays.") == nil, "confirm in the checklist or mid-line")
 			local long = Model.notReady("Confirm " .. string.rep("x", 80) .. "\n- [ ] a") :: string
@@ -949,6 +973,23 @@ local cases: { { name: string, fn: () -> () } } = {
 			local red: Model.Pr = { number = 129, url = "u", state = "OPEN", sha = "g1", ci = "red", failed = { "e2e" }, gated = { "platform-guard" }, runId = nil }
 			s = Model.ciStep(ent, red, "idle", 2)
 			check(s.action == "send" and (s.entry :: Model.CiEntry).rounds == 2 and (s.entry :: Model.CiEntry).sha == "g1", "a code failure on that commit still goes to the chat")
+		end,
+	},
+	{
+		name = "stackable",
+		fn = function()
+			local pr: Model.Pr = { number = 1, url = "u", state = "OPEN", sha = "s", ci = "green", failed = {}, gated = {} }
+			check(Model.stackable(pr), "open and green")
+			pr.ci = "gated"
+			check(Model.stackable(pr), "only a human check is red")
+			pr.draft = true
+			check(not Model.stackable(pr), "draft")
+			pr.draft, pr.ci = false, "red"
+			check(not Model.stackable(pr), "red")
+			pr.ci = "pending"
+			check(not Model.stackable(pr), "pending")
+			pr.ci, pr.state = "green", "MERGED"
+			check(not Model.stackable(pr) and not Model.stackable(nil), "merged or none")
 		end,
 	},
 	{

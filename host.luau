@@ -119,6 +119,9 @@ type State = {
 	agents: { [string]: Agent },
 	add: Field.Field,
 	addFocus: boolean,
+	-- The header's search field: only Issues whose identifier or title match it show (not saved).
+	search: Field.Field,
+	searchFocus: boolean,
 	groupsOpen: { backlog: boolean, done: boolean },
 	models: { any }?,
 	modelsLoading: boolean,
@@ -143,6 +146,8 @@ type State = {
 	ci: { [string]: Model.CiEntry },
 	-- Issues whose PR the CI watch last saw merged or closed: their chats hold no auto-start slot.
 	prDone: { [string]: boolean },
+	-- Issues whose PR the CI watch last saw open and stackable (Model.stackable).
+	prOpen: { [string]: boolean },
 }
 
 local function nowSec(): number
@@ -319,7 +324,7 @@ local function chatState(state: State, id: string): string?
 	return if a and not a.pane and a.resume and a.key then "resume" else nil
 end
 
--- The board's columns after Mine and, unless `all`, the header's chat filter.
+-- The board's columns after Mine, the search and, unless `all`, the header's chat filter.
 local function columnsOf(state: State, all: boolean?): { Column }
 	local s = if state.mine then setupOf() else nil
 	local f = state.chatFilter
@@ -333,7 +338,8 @@ local function columnsOf(state: State, all: boolean?): { Column }
 		end
 		only = ids
 	end
-	return Model.columns(state.issues, state.states, state.overlay, { mine = s and s.viewerId, only = only })
+	local q = state.search.text
+	return Model.columns(state.issues, state.states, state.overlay, { mine = s and s.viewerId, only = only, query = if string.find(q, "%S") then q else nil })
 end
 
 -- The State an issue is shown in, overlay included.
@@ -418,15 +424,23 @@ local function autoFolder(state: State): string?
 	return nil
 end
 
+-- Issue `id` waits only for a merge: its PR is open and stackable, and its chat is not working or
+-- asking. Such an Issue holds no auto-start slot or lane and blocks no Issue behind it.
+-- shortcut: a closed chat's PR is not read again, so its last reading stands until a board reload.
+local function handedOver(state: State, id: string): boolean
+	local a = state.agents[id]
+	return state.prOpen[id] == true and (a == nil or a.state == "idle" or a.state == "exited")
+end
+
 -- Issue id → its linked chat's agent state, leaving out chats whose work is over: the Issue is done
--- (its chat may still be tidying up), or its PR is merged or closed.
+-- (its chat may still be tidying up), its PR is merged or closed, or it is handed over.
 local function linkedStates(state: State): { [string]: string }
 	local out: { [string]: string } = {}
 	for id, a in state.agents do
 		local issue = find(state, id)
 		local stateId = if issue then Model.effective(issue, state.overlay) else nil
 		local st = if stateId then Model.stateById(state.states, stateId) else nil
-		if not state.prDone[id] and not (st and st.type == "completed") then
+		if not state.prDone[id] and not handedOver(state, id) and not (st and st.type == "completed") then
 			out[id] = a.state
 		end
 	end
@@ -1159,10 +1173,23 @@ local BLOCKED_RETRY = 600
 local function readyOnly(state: State, entries: { Model.StartEntry }): { Model.StartEntry }
 	local out: { Model.StartEntry } = {}
 	local started, skipped = kvCopy("linear-todo.autoStarted"), kvCopy("linear-todo.autoSkipped")
+	-- A handed-over blocker no longer blocks: the chat stacks on its PR (the brief's "Before you start").
+	local handed: { [string]: boolean } = {}
+	for id in state.prOpen do
+		local issue = find(state, id)
+		if issue and handedOver(state, id) then
+			handed[tostring(issue.identifier)] = true
+		end
+	end
 	for _, e in entries do
 		local desc = e.description
 		local why = if desc then Model.notReady(desc) else nil
-		local blockers = e.blockers or {}
+		local blockers: { string } = {}
+		for _, b in e.blockers or {} do
+			if not handed[b] then
+				table.insert(blockers, b)
+			end
+		end
 		if desc and not why and #blockers == 0 then
 			table.insert(out, e)
 			skipped[e.issue.id] = nil
@@ -1310,8 +1337,8 @@ ciTick = function(state: State)
 		if runs < 5 and issue and type(issue.branchName) == "string" and issue.branchName ~= "" and nowSec() - (state.ciAt[id] or 0) >= 120 then
 			state.ciAt[id] = nowSec()
 			runs += 1
-			local args = { "gh", "pr", "view", issue.branchName, "--json", "number,url,state,headRefOid,statusCheckRollup" }
-			local ok = pcall(tern.process.run, args, { cwd = (a and a.cwd) or projectFolders(state)[1], timeout_ms = 20000 }, function(res: any)
+			local args = { "gh", "pr", "view", issue.branchName, "--json", "number,url,state,headRefOid,statusCheckRollup,isDraft" }
+			local function onPr(res: any)
 				if g ~= state.gen or not alive(state.cx.pane) then
 					return
 				end
@@ -1321,6 +1348,7 @@ ciTick = function(state: State)
 				end
 				local pr = if res.status == 0 then Model.prStatus(res.stdout) else nil
 				local done = pr ~= nil and (pr.state == "MERGED" or pr.state == "CLOSED")
+				state.prOpen[id] = if Model.stackable(pr) then true else nil
 				if (state.prDone[id] == true) ~= done then
 					state.prDone[id] = if done then true else nil
 					state.cx:render()
@@ -1352,8 +1380,24 @@ ciTick = function(state: State)
 					setCi(state, id, nil)
 					state.cx:render()
 				end
-			end)
-			if not ok then
+			end
+			-- The chat's folder first. A chat started outside the repo (the board's own folder) can't
+			-- name the PR there, so a failed read falls through to the next project folder.
+			local folders = projectFolders(state)
+			local at = if a then table.find(folders, a.cwd) else nil
+			if at then
+				table.insert(folders, 1, table.remove(folders, at) :: string)
+			end
+			local function view(i: number): boolean
+				return (pcall(tern.process.run, args, { cwd = folders[i], timeout_ms = 20000 }, function(res: any)
+					if res.status ~= 0 and folders[i + 1] then
+						view(i + 1)
+					else
+						onPr(res)
+					end
+				end))
+			end
+			if not view(1) then
 				state.ciAt[id] = 0
 			end
 		end
@@ -1396,6 +1440,18 @@ local function openChat(state: State, id: string)
 		kvSet("linear-todo.focus", { resume = key })
 		state.focusing = true
 	end
+end
+
+-- "Unlink chat": asks the window half (with the focus request) to forget Issue `id`'s chat, open
+-- or closed. The chat itself stays as it is; the Issue is free for a new chat or auto-start.
+local function unlinkChat(state: State, id: string)
+	local a, issue = state.agents[id], find(state, id)
+	if not a or not issue then
+		return
+	end
+	kvSet("linear-todo.focus", { unlink = { issue = id, ident = issue.identifier, pane = a.pane, key = a.key } })
+	state.focusing = true
+	state.agents[id] = nil
 end
 
 -- j / k: the next or previous issue in the board's own order (the card: the Tasks View's).
@@ -1505,6 +1561,7 @@ end
 -- Node paths of the card's ⋯ button (its issue menu hangs there) and of the Tasks View's add field.
 local CARD_MORE = "main.tasks.card.head.more"
 local ADD_FIELD = "main.tasks.left.add.field"
+local SEARCH_FIELD = "main.head.search"
 
 -- Carries out what the issue view or the card asked for.
 runDetail = function(state: State, dt: Detail.Detail, intent: Detail.Intent)
@@ -1929,6 +1986,9 @@ local function menuItems(state: State, m: Menu): { Item }
 	} else {}
 	if n == 1 then
 		local a = state.agents[m.id]
+		if a then
+			table.insert(items, 1, { key = "unlink", text = "Unlink chat" })
+		end
 		if a and a.pane then
 			table.insert(items, 1, { key = "chat", text = "Open chat" })
 		elseif a and a.resume and a.key then
@@ -2029,6 +2089,8 @@ local function runItem(state: State, m: Menu, key: string, cx: BlockCx)
 	end
 	if key == "chat" then
 		openChat(state, m.id)
+	elseif key == "unlink" then
+		unlinkChat(state, m.id)
 	elseif key == "open" then
 		openDetail(state, m.id)
 	elseif key == "start" then
@@ -2248,6 +2310,10 @@ local function act(state: State, name: string, value: string, cx: BlockCx)
 		end
 	elseif name == "chat" then
 		openChat(state, value)
+	elseif name == "chats-board" then
+		-- Only the window half opens canvases: it takes this with the focus request.
+		kvSet("linear-todo.focus", { chats = true })
+		state.focusing = true
 	elseif name == "tdone" then
 		toggleDone(state, value)
 	elseif name == "tback" then
@@ -2447,6 +2513,20 @@ local function onKey(state: State, k: Key, cx: BlockCx): boolean?
 	if m then
 		return menuKey(state, m, k, cx)
 	end
+	if state.searchFocus then
+		-- Enter keeps the search and returns to the board; Esc clears it.
+		local what = Field.edit_key(state.search, k, cx)
+		if what == "blur" then
+			Field.reset(state.search, "")
+		end
+		if what == "submit" or what == "blur" then
+			state.searchFocus = false
+			cx:frame({ { "focus", tern.json.null } })
+		elseif what == nil then
+			return false
+		end
+		return true
+	end
 	if state.addFocus then
 		local what = Field.edit_key(state.add, k, cx)
 		if what == "submit" then
@@ -2528,6 +2608,11 @@ local function onKey(state: State, k: Key, cx: BlockCx): boolean?
 	end
 	if mod or k.alt then
 		return false
+	end
+	if name == "/" or name == "slash" then
+		state.searchFocus = true
+		cx:frame({ { "focus", SEARCH_FIELD .. "_" .. state.search.rev } })
+		return true
 	end
 	if state.view == "tasks" then
 		if name == "left" or name == "h" or name == "right" or name == "l" then
@@ -3251,6 +3336,7 @@ local function header(state: State, count: number): { Node }
 				el("span", "ws-team", "team", { class = "lt-ws-team", text = s.teamKey .. " ▾" }),
 			} else { el("span", "ws-name", "name", { class = "lt-ws-name", text = if s then s.teamKey .. " ▾" else "Linear ▾" }) }),
 			el("div", "tabs", "tabs", { class = "lt-tabs" }, { tab(state, "kanban", "Kanban"), tab(state, "list", "List"), tab(state, "tasks", "Tasks") }),
+			el("button", "chats", "chats", { class = "lt-tab", text = "Chats", title = "Open the Chats board", actions = { click = "chats-board" } }),
 			el("button", "mine", "mine", {
 				class = "lt-tab lt-mine",
 				text = "Mine",
@@ -3258,6 +3344,7 @@ local function header(state: State, count: number): { Node }
 				attrs = { ["data-on"] = flag(state.mine), ["aria-pressed"] = if state.mine then "true" else "false" },
 				actions = { click = "mine" },
 			}),
+			Field.node("input", { key = "search", role = ROLE .. "search", placeholder = "Search", title = "Search titles and IDs (/)" }, state.search, "", SEARCH_FIELD),
 			el("div", "size", "size", {
 				class = "lt-tabs lt-size",
 				hidden = state.view ~= "kanban",
@@ -3559,6 +3646,8 @@ tern.block.define("board", {
 			agents = {},
 			add = Field.new("", false, 255),
 			addFocus = false,
+			search = Field.new("", false, 100),
+			searchFocus = false,
 			groupsOpen = { backlog = false, done = false },
 			modelsLoading = false,
 			focusing = false,
@@ -3567,6 +3656,7 @@ tern.block.define("board", {
 			ciAt = {},
 			ci = {},
 			prDone = {},
+			prOpen = {},
 		}
 		local size = kvGet("linear-todo.size")
 		if type(size) == "table" then
@@ -3640,8 +3730,17 @@ tern.block.define("board", {
 		end
 		-- The Tasks View's add field. Its focus also reaches the card below, which saves the
 		-- field the caret left.
-		local add = state.add
+		local add, search = state.add, state.search
+		if (ev.ev == "edit" or ev.ev == "undo") and ev.id ~= nil and ev.id == search.id then
+			if ev.ev == "edit" then
+				Field.apply_edit(search, ev)
+			else
+				Field.undo_step(search, false)
+			end
+			return
+		end
 		if ev.ev == "focus" then
+			state.searchFocus = ev.id ~= nil and ev.id == search.id
 			state.addFocus = ev.id ~= nil and ev.id == add.id
 		elseif (ev.ev == "edit" or ev.ev == "undo") and ev.id ~= nil and ev.id == add.id then
 			if ev.ev == "edit" then

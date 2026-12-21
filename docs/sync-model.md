@@ -173,6 +173,11 @@ halves.
 | `linear-todo.autoStarted` | `{[issueId] = epoch}`: issues auto-start has handed over (each starts at most once). |
 | `linear-todo.autoSkipped` | `{[issueId] = updatedAt}` for issues auto-start found not ready (they wait until `updatedAt` changes), or `{[issueId] = epoch}` for blocked ones (checked again after that time). |
 | `linear-todo.interval` | Poll interval in seconds; 60 when unset or below 30. |
+| `linear-todo.queue` | The Chats board's Queued prompts, in order: `{id, prompt, cwd}` each. |
+| `linear-todo.launched` | `{[pane] = {title, at}}`: chats the Chats board started, named by their prompt until omp names them. |
+| `linear-todo.queueMax` | Most chats working or waiting before Queued prompts wait; 3 when unset. |
+| `linear-todo.chatsLayout` | `"list"` while the Chats board shows rows; unset for columns. |
+| `linear-todo.leader` | `{key, at}`: the window that starts Queued prompts and posts Needs-you notifications, renewed every 3 s. |
 | `linear-todo.selftest` | `"ok"` or the last self-test failure. |
 
 Each key is in the OS keychain as `plugin.linear-todo.key.<orgId>`, never in

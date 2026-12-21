@@ -7,6 +7,9 @@
 # (`--thinking`) still wins for the chat; subagents never take it. Tested: task, sonic and scout stay on `auto`,
 # but the reviewers set no level of their own and would inherit xhigh, so they are pinned below.
 defaultThinkingLevel: xhigh
+# Calls above 200k tokens were 53% of a week's spend (one chat hit 689k); compact well before that.
+compaction:
+  thresholdTokens: 250000
 task:
   # Generic prewalk: each `task` subagent plans on its @task model, then hands off to @smol
   # at its first edit/write. Read-only agents never hand off.
@@ -16,3 +19,15 @@ task:
   agentModelOverrides:
     reviewer: anthropic/claude-sonnet-5-5:auto
     security-reviewer: anthropic/claude-opus-5-5:auto
+# Superpowers: the brief loads its systematic-debugging, test-driven-development, receiving-code-review and
+# verification-before-completion skills by name. Its bootstrap and the skills below are off here: they stop for
+# human approval, write plans and worktrees elsewhere, or add a second review loop beside the brief's own.
+disabledExtensions:
+  - extension-module:superpowers
+  - skill:using-superpowers
+  - skill:brainstorming
+  - skill:writing-plans
+  - skill:using-git-worktrees
+  - skill:executing-plans
+  - skill:subagent-driven-development
+  - skill:finishing-a-development-branch
