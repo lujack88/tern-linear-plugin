@@ -2,6 +2,32 @@
 
 Notable changes to the Linear Taskboard (`linear-todo`) Tern plugin, newest first.
 
+## 0.19.0 — 2026-12-12
+
+### Added
+
+- **Search** in the header (or `/`) shows only the issues whose title or ID
+  matches, in every view: `192`, `FIX-192` or words of the title in any order.
+  `Enter` keeps the search and returns to the board; `Esc` clears it.
+- **Unlink chat** in an issue's `⋮` menu removes its chat from the issue, open
+  or closed (a **Stopped · Resume** badge too). The chat itself is left as it
+  is, and the issue is free for a new chat or auto-start.
+
+## 0.18.0 — 2026-12-12
+
+### Changed
+
+- Auto-start runs a chain of blocked issues unattended. An issue whose chat has
+  stopped with an open PR (not a draft, no check pending or red) is handed
+  over: it no longer blocks the issues behind it and holds no slot or lane. The
+  next chat stacks its branch and PR on that PR and never merges its own.
+- The brief has an Unattended section. On an issue labelled `agent` the chat
+  never asks: it comments its question on the issue, ends with
+  `Needs you: <the question>`, and never settles a product rule the issue's
+  `## Decisions` doesn't.
+- An issue with a line ending in `: not asked` (a product rule its owner has
+  not confirmed) is not ready for auto-start.
+
 ## 0.17.0 — 2026-12-11
 
 ### Added

@@ -144,8 +144,8 @@ opens it):
 
 - **Status ▸**, **Priority ▸**, **Assignee ▸**: open the New issue modal's list in
   the menu, the current value checked, with a filter field and a **‹ Back** row.
-- **Open chat** (or **Resume chat**, when the issue has a linked chat), **Open
-  issue** (`Enter`), **▷ Start in omp**, **Send to chat ▸**, **Open in
+- **Open chat** (or **Resume chat**, when the issue has a linked chat), **Unlink
+  chat**, **Open issue** (`Enter`), **▷ Start in omp**, **Send to chat ▸**, **Open in
   Linear**, **Copy ID**, **Copy link**, **Rename** (`R`), and **Cancel issue**
   (click twice).
 
@@ -252,6 +252,7 @@ Every move or cancel offers the usual one-step undo.
 | Close the card | `Esc` |
 | Edit the card's title | `r` / `F2` |
 | Focus Add an issue | `a` |
+| Search titles and IDs | `/`, or click **Search** in the header; `Enter` keeps it, `Esc` clears it |
 
 The other board keys (`x`, `m`, `c`, `Alt+C`, `Space`, `Delete` twice,
 `Ctrl+Z` / `Cmd+Z`) work as in the List View.
@@ -314,6 +315,11 @@ chat** on the Tasks card and in the issue view, or **Open chat** in the `⋮`
 menu. It focuses the chat's pane, wherever it is. For a closed chat the same
 places read **Resume chat**: it opens the chat's omp session again in a new tab,
 in the Linear workspace's Tern session, and links it to the issue again.
+
+**Unlink chat** in the `⋮` menu removes the chat from the issue, open or closed:
+the badge goes, and the issue is free for a new chat or auto-start. The chat
+itself is left as it is; an open one no longer counts for that issue, even when
+its title names it. When several chats work on the issue, the next one shows.
 
 A closed chat shows **Stopped · Resume** until it is resumed, a new chat takes
 the issue, the issue is done or leaves the board, or 30 days pass. When its
@@ -387,8 +393,10 @@ identifier, title, URL, State, priority, assignee, labels and description
 
 - **Before you start**: omp fetches the issue from Linear (comments,
   attachments, sub-issues, parent, blockers, branch name), since the
-  description may be empty or stale. If the issue is Done, Canceled or blocked
-  by an open issue, omp stops and asks you. The scope is the issue plus
+  description may be empty or stale. If the issue is Done or Canceled, omp
+  stops and asks you. If a blocker has an open PR, omp stacks on it: it bases
+  its worktree and PR on that PR's branch and never merges its own PR. If a
+  blocker has no PR, omp stops. The scope is the issue plus
   anything omp judges related; it names every extra issue in the plan, and the
   plan review approves the scope with the plan.
 - **Hard stops**: omp asks you and waits at six points, and nowhere else:
@@ -399,6 +407,12 @@ identifier, title, URL, State, priority, assignee, labels and description
   human QA (omp tells you why); the work becomes much larger or riskier than
   planned; and anything the repo's AGENTS.md says to ask you. A plan that adds
   a migration also puts the team's `db` label on its issue.
+- **Unattended**: on an issue labelled `agent`, omp never asks and never waits.
+  Where it would ask, it stops work on the issue, comments the question on it
+  in Linear and ends with `Needs you: <the question>`. It never settles a
+  product rule the issue's `## Decisions` doesn't, and lists the safe defaults
+  it chose in the PR under `## Defaults I chose`. The merge handover is
+  unchanged.
 
 Then four steps:
 
@@ -526,12 +540,19 @@ when it has the label `agent` (any case), sits in an unstarted State such as
 Todo, is assigned to you, and is ready. Auto-start is off by default.
 
 **Ready** means the description has an acceptance checklist (`- [ ]` items) and
-no open question: no "TBD", and no line outside the checklist that starts with
-Confirm, Fill in or Decide. An issue that isn't ready gets a toast saying why
+no open question: no "TBD", no line outside the checklist that starts with
+Confirm, Fill in or Decide, and no line ending in `: not asked` (a product rule
+its owner has not confirmed). An issue that isn't ready gets a toast saying why
 (`FIX-12 not auto-started · open question: Fill in the contact address`) and
 waits until it is edited in Linear. An issue blocked by an open issue gets a
 toast (`FIX-12 waits · blocked by FIX-10`) and is checked again every 10
 minutes. **▷ Start** checks neither.
+
+**Chains**: an issue is handed over when its chat has stopped and CI watch saw
+its PR open, not a draft, with no check pending or red. A handed-over issue no
+longer blocks the issues behind it and holds no slot or lane, so a chain of
+blocked issues runs one after another, each stacked on the PR before it, while
+the PRs wait for your merge.
 
 **Lanes**: a `db` label and every `area:` label (`area:waitlist`,
 `area:payments`, any case) are lanes. An issue waits while another issue in one
@@ -542,8 +563,8 @@ The header chip shows it: `Auto · off`, `Auto · 1/2` (chats busy / slots),
 `Auto · no folder` or `Auto · budget` (hover shows why). A click on the chip turns it on or off, as
 does **Linear: auto-start on/off**. Slots run from 1 to 3, default 2; set them
 with **Linear: auto-start slots**. Every linked chat that has not exited counts
-against the slots, unless its issue is done or CI watch saw its PR merged or
-closed. Each issue
+against the slots, unless its issue is done, handed over, or CI watch saw its
+PR merged or closed. Each issue
 auto-starts at most once; **▷ Start** still works.
 
 The budget gate reads `omp usage`, at most every 5 minutes. No new chat starts

@@ -138,6 +138,14 @@
 		border-radius: 6px;
 	}
 
+	/* Tern ignores `class` on Field nodes: target by role. */
+	& .lt-head > [data-role='linear-todo.search'] {
+		flex: 0 1 22ch;
+		min-width: 10ch;
+		height: 24px;
+		font-size: 12px;
+	}
+
 	& .lt-mine[data-on='true'] {
 		background: rgb(from var(--lt-accent) r g b / 15%);
 		border-color: rgb(from var(--lt-accent) r g b / 50%);

@@ -5,7 +5,7 @@ local M = {}
 
 export type Overlay = { stateId: string?, title: string?, gone: boolean? }
 export type Column = { state: any, issues: { any } }
-export type Opts = { mine: string?, only: { [string]: boolean }? }
+export type Opts = { mine: string?, only: { [string]: boolean }?, query: string? }
 
 -- Board order of the visible State types; canceled, duplicate and triage have no column.
 local TYPE_ORDER = { backlog = 1, unstarted = 2, started = 3, completed = 4 }
@@ -80,11 +80,24 @@ local function before(a: any, b: any): boolean
 	return (a.identifier or "") < (b.identifier or "")
 end
 
+-- Whether `issue` matches the search `query`: each of its words is in the identifier ("FIX-192",
+-- so "192" too) or the title, ignoring case.
+function M.issueMatches(issue: any, query: string): boolean
+	local hay = string.lower(tostring(issue.identifier or "") .. " " .. tostring(issue.title or ""))
+	for word in string.gmatch(string.lower(query), "%S+") do
+		if not string.find(hay, word, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
 -- One column per visible State, in board order; `opts.mine` keeps only that assignee's issues,
--- `opts.only` only the issues whose id it holds.
+-- `opts.only` only the issues whose id it holds, `opts.query` only those the search matches.
 function M.columns(issues: { any }, states: { any }, overlay: { [string]: Overlay }?, opts: Opts?): { Column }
 	local mine = opts and opts.mine
 	local only = opts and opts.only
+	local query = opts and opts.query
 	local cols: { Column } = {}
 	local byId: { [string]: { any } } = {}
 	for _, s in M.visibleStates(states) do
@@ -96,7 +109,7 @@ function M.columns(issues: { any }, states: { any }, overlay: { [string]: Overla
 		local stateId, _, gone = M.effective(issue, overlay)
 		local list = if stateId then byId[stateId] else nil
 		local a = issue.assignee
-		if list and not gone and (not mine or (type(a) == "table" and a.id == mine)) and (not only or only[issue.id] == true) then
+		if list and not gone and (not mine or (type(a) == "table" and a.id == mine)) and (not only or only[issue.id] == true) and (not query or M.issueMatches(issue, query)) then
 			table.insert(list, issue)
 		end
 	end
@@ -561,11 +574,12 @@ local function brief(entries: { StartEntry }): string
 		prTitle = if one then idents[1] .. ": " .. entries[1].title else table.concat(idents, ", ") .. ": <short summary>",
 		fixes = table.concat(fixes, ", "),
 		planFile = ".plans/" .. idents[1] .. ".md",
+		labelled = if one then "the issue has" else "every issue has",
 	}
 	return (string.gsub([==[
 ## Before you start
 
-- Fetch {fetch} from Linear (get_issue, list_comments): comments, attachments, sub-issues, parent, blockers, gitBranchName; the text above may be stale. If {any} is Done, Canceled or blocked by an open issue, stop and ask me.
+- Fetch {fetch} from Linear (get_issue, list_comments): comments, attachments, sub-issues, parent, blockers, gitBranchName; the text above may be stale. If {any} is Done or Canceled, stop and ask me. A blocker with an open PR: stack on it. Base your worktree and PR on its branch, name it in the PR body, take the next free migration and ADR numbers after every open PR, and never merge your PR. A blocker with no PR: stop and ask me.
 - Scope: {scope} plus anything related; name every extra issue in the plan.
 - Notes vault: if the repo's AGENTS.md names one, search it for context before asking me, and follow its folder rules.
 
@@ -577,6 +591,10 @@ local function brief(entries: { StartEntry }): string
 4. You could not QA the changed behavior, or a reviewer asks for human QA. Say why.
 5. Whenever the work grows much larger or riskier than planned.
 6. Anything the repo's AGENTS.md says to ask me (such as a big feature's preview, or the first real email, SMS or payment).
+
+## Unattended
+
+Applies when {labelled} the `agent` label. Never ask and never wait. Where a hard stop or a plan question would ask me: stop work on the issue, comment the question on it in Linear, and end with `Needs you: <the question>`. Stop 3 is unchanged. Never settle a product rule (pricing, what earns or costs money, what a user sees or pays) that the issue's `## Decisions` doesn't. A safe default you chose goes in the PR under `## Defaults I chose`.
 
 ## 1. Plan
 
@@ -590,7 +608,7 @@ local function brief(entries: { StartEntry }): string
 ## 2. Build
 
 - Move the issue(s) to In Progress; comment the plan (≤20 lines).
-- Work only in a worktree, never the main checkout: `git fetch origin`, `git worktree add ../<repo>.<branch> -b {branch} origin/main` (`/` → `-` in the folder; reuse it if present). Follow its AGENTS.md (it may be newer): setup, commands, QA accounts, previews.
+- Work only in a worktree, never the main checkout: `git fetch origin`, `git worktree add ../<repo>.<branch> -b {branch} origin/main` (`/` → `-` in the folder; reuse it if present; the blocker's branch instead of `origin/main` when you stack). Follow its AGENTS.md (it may be newer): setup, commands, QA accounts, previews.
 - Implement through task subagents, in parallel where slices are independent: give each a precise slice and acceptance checks, and verify every result yourself. Keep edits in this chat to small fixes.
 - Commit no scratch files (backups, screenshots, notes, .omp/).
 - PR: title `{prTitle}`; body `## Summary`, `{fixes}`, `## Needs your merge` (only when the plan review listed such items; its lines), `## Risk` (what could break, and which sensitive areas it touches), `## How to revert` (revert the merge commit; say if a migration has to be undone by hand), `## Review`, `## Testing`. Look check: open a draft once the visible part works, open its Vercel preview in my default browser (not your browser tool) and ask me with the pages, states and variant links (`?v=a`, `?v=b`, `?v=c`). Fix my Vercel comments (see AGENTS.md) on this PR, resolve each thread, ask again. After I pick, delete the other variants and mark it ready.
@@ -600,7 +618,7 @@ local function brief(entries: { StartEntry }): string
 - Comment the PR link on the issue(s); move them to In Review (list_issue_statuses if it is named differently).
 - Review sized by risk. A diff that only touches docs, text in existing strings or tests gets no reviewer and no QA subagent: `ci` and `e2e` are enough, and `## Review` says so. Otherwise give each reviewer only the PR diff (`gh pr diff`), the plan and the repo's REVIEW.md if it has one, and have it read just the files the diff touches. Small diff (≤5 files, ≤200 lines): one `reviewer`; otherwise two in parallel (correctness; edge cases and UX). Add one `security-reviewer` when the diff touches a migration or a path AGENTS.md lists as sensitive (without such a list: auth, data access, RLS or SQL). Every reviewer also flags, with evidence: deviations from the plan or scope creep; bugs in what was built or claimed done; AGENTS.md violations; QA rows without evidence. Verify each finding and fix the real ones. List every finding in the PR's `## Review`: fixed, or dismissed with a one-line reason. One round; re-review only to confirm fixes of blocking findings.
 - Delegate QA: turn the acceptance criteria into a numbered checklist (step, expected result) and give it, with the worktree path, port and QA accounts, to one `sonic` subagent. It returns only a table: # | step | expected | PASS/FAIL | one-line evidence. Don't run QA commands or read their output yourself. After fixes, send back only the failed rows. Put the final table in the PR's `## Testing`.
-- Merge (merge commit) once `gh pr checks --watch` is green, unless stop 3 or 4 applies.
+- Merge (merge commit) once `gh pr checks --watch` is green, unless stop 3 or 4 applies or you stacked.
 - After merge: if AGENTS.md names a QA owner, post its human-QA comment on the issue(s), checking only what CI and your QA table can't prove (looks, copy, feel, judgement calls); @-mention and assign them, leave the issue(s) In Review and keep your QA accounts. Then remove the worktree once it is clean.
 
 ## 4. Handover
@@ -1058,6 +1076,20 @@ function M.sessionId(path: any): string?
 	return (string.match(path, "_(" .. x .. x .. "%-" .. x .. "%-" .. x .. "%-" .. x .. "%-" .. x .. x .. x .. ")%.jsonl$"))
 end
 
+-- `idents` without the Issues its chat was unlinked from (`off`: identifier → true).
+function M.identsLeft(idents: { string }, off: { [string]: any }?): { string }
+	if not off then
+		return idents
+	end
+	local out: { string } = {}
+	for _, ident in idents do
+		if not off[ident] then
+			table.insert(out, ident)
+		end
+	end
+	return out
+end
+
 -- What a link does with the session its pane runs now (`current`, nil when unknown): "keep" it,
 -- "update" to it, or "closed" when the first look after a window load finds another chat in the
 -- pane (the pane id went to a different chat over a restart).
@@ -1263,8 +1295,9 @@ function M.autoCandidates(cols: { Column }, viewerId: string?, started: { [strin
 end
 
 -- Why `description` isn't ready for an unattended chat, or nil when it is. Ready means an acceptance
--- checklist (`- [ ]` items) and no open question: no "TBD", and no line outside the checklist that
--- starts with Confirm, Fill in or Decide.
+-- checklist (`- [ ]` items) and no open question: no "TBD", no line outside the checklist that
+-- starts with Confirm, Fill in or Decide, and no line ending in ": not asked" (a product rule its
+-- owner has not confirmed, as the ticket drafter writes it).
 function M.notReady(description: string): string?
 	local checklist = false
 	for line in string.gmatch(description .. "\n", "([^\n]*)\n") do
@@ -1272,7 +1305,7 @@ function M.notReady(description: string): string?
 		checklist = checklist or item ~= nil
 		local text = string.match((string.gsub(line, "^[%s%-%*%+>#%d%.%)]*", "")), "^(.-)%s*$") or ""
 		local lower = string.lower(text)
-		if string.find(line, "%f[%w]TBD%f[%W]")
+		if string.find(line, "%f[%w]TBD%f[%W]") or string.find(lower, ":%s*not asked%.?$")
 			or (item == nil and (string.find(lower, "^confirm%f[%W]") or string.find(lower, "^fill in%f[%W]") or string.find(lower, "^decide%f[%W]"))) then
 			return "open question: " .. (if #text > 60 then string.sub(text, 1, 57) .. "…" else text)
 		end
@@ -1317,7 +1350,7 @@ end
 
 -- CI watch ----------------------------------------------------------------------
 
-export type Pr = { number: number, url: string, state: string, sha: string, ci: string, failed: { string }, gated: { string }, runId: string? }
+export type Pr = { number: number, url: string, state: string, sha: string, ci: string, failed: { string }, gated: { string }, runId: string?, draft: boolean? }
 
 -- Checks only a person can pass (an approval, not a code fix). A run GitHub holds for approval (ACTION_REQUIRED)
 -- counts too.
@@ -1329,7 +1362,7 @@ local function str(v: any): string
 	return if type(v) == "string" then v else ""
 end
 
--- `gh pr view <branch> --json number,url,state,headRefOid,statusCheckRollup`; nil when not a PR.
+-- `gh pr view <branch> --json number,url,state,headRefOid,statusCheckRollup,isDraft`; nil when not a PR.
 -- `ci` is pending, red (a check the chat can fix failed), gated (only human checks failed), green or none.
 function M.prStatus(stdout: string?): Pr?
 	local ok, data = pcall(tern.json.decode, stdout or "")
@@ -1368,7 +1401,12 @@ function M.prStatus(stdout: string?): Pr?
 		end
 	end
 	local ci = if pending then "pending" elseif red then "red" elseif #gated > 0 then "gated" elseif #rollup > 0 then "green" else "none"
-	return { number = data.number, url = str(data.url), state = str(data.state), sha = str(data.headRefOid), ci = ci, failed = failed, gated = gated, runId = runId }
+	return { number = data.number, url = str(data.url), state = str(data.state), sha = str(data.headRefOid), ci = ci, failed = failed, gated = gated, runId = runId, draft = data.isDraft == true }
+end
+
+-- An open PR the next Issue of a chain may build on: not a draft, and no check pending or red.
+function M.stackable(pr: Pr?): boolean
+	return pr ~= nil and pr.state == "OPEN" and not pr.draft and pr.ci ~= "pending" and pr.ci ~= "red"
 end
 
 -- `sha`: the commit the last CI message went out for; `gate`: the commit last blocked on human checks.

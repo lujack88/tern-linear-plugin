@@ -175,6 +175,27 @@ local function marks(): { [string]: string }
 	return out
 end
 
+-- kv `unlinked`: pane → the Issue identifiers its chat was unlinked from ("Unlink chat"), which it
+-- no longer names by its title or first message. Pruned once the pane is gone, like `marks`.
+local function unlinked(): { [string]: { [string]: boolean } }
+	local out: { [string]: { [string]: boolean } } = {}
+	local stored = kvGet(P .. "unlinked")
+	if type(stored) == "table" then
+		for k, set in stored do
+			if type(k) == "string" and type(set) == "table" then
+				local copy: { [string]: boolean } = {}
+				for ident, v in set do
+					if type(ident) == "string" and v == true then
+						copy[ident] = true
+					end
+				end
+				out[k] = copy
+			end
+		end
+	end
+	return out
+end
+
 -- What this window VM knows of panes: it saw them alive, since when it misses them, that they
 -- closed, and their omp session (`tern inspect`, local panes only).
 local seenAlive: { [number]: boolean } = {}
@@ -374,13 +395,14 @@ local function pushAgents(cx: WindowCx, force: boolean?, deep: boolean?)
 		end
 	end
 	local nowAdopted: { [number]: { idents: { string }, cwd: string? } } = {}
+	local off, offChanged = unlinked(), false
 	-- The chats of no Issue: kv `chats` lists them, the boards do not.
 	local loose: { { [string]: any } } = {}
 	for pane, a in agents do
 		if not linked[pane] then
 			gone(pane)
 			local p = info[pane]
-			local idents = identsOf(cx, a, if p and p.tab then tabNames[p.tab] else nil, if p then str(p.title) else nil, deep == true)
+			local idents = Model.identsLeft(identsOf(cx, a, if p and p.tab then tabNames[p.tab] else nil, if p then str(p.title) else nil, deep == true), off[paneKey(pane)])
 			if #idents == 0 then
 				table.insert(loose, { pane = pane, state = a.state, cwd = str(a.cwd) })
 			else
@@ -427,6 +449,15 @@ local function pushAgents(cx: WindowCx, force: boolean?, deep: boolean?)
 		if pane and not agents[pane] and not info[pane] and (seenAlive[pane] or closedPanes[pane]) then
 			mk[k], mkChanged = nil, true
 		end
+	end
+	for k in off do
+		local pane = tonumber(k)
+		if pane and not agents[pane] and not info[pane] and (seenAlive[pane] or closedPanes[pane]) then
+			off[k], offChanged = nil, true
+		end
+	end
+	if offChanged then
+		kvSet(P .. "unlinked", off)
 	end
 	if mapChanged then
 		kvSet(P .. "links", map)
@@ -957,6 +988,30 @@ local function resume(cx: WindowCx, key: string)
 	link(cx, map)
 end
 
+-- "Unlink chat": forgets Issue `u.issue`'s chat, open or closed: its link, its closed chats (kv
+-- `ended`, by Issue id, identifier `u.ident` and `u.key`) and, for an open chat in `u.pane`, that
+-- it names the Issue (kv `unlinked`). The chat itself is left as it is.
+local function unlink(cx: WindowCx, u: any)
+	local map, ended = links(), endedChats()
+	local function drop(key: any)
+		if type(key) == "string" then
+			map[key], ended[key] = nil, nil
+		end
+	end
+	drop(u.issue)
+	drop(u.ident)
+	drop(u.key)
+	kvSet(P .. "ended", ended)
+	if type(u.pane) == "number" and type(u.ident) == "string" then
+		local off = unlinked()
+		local k = paneKey(u.pane)
+		off[k] = off[k] or {}
+		off[k][u.ident] = true
+		kvSet(P .. "unlinked", off)
+	end
+	link(cx, map)
+end
+
 -- The board's "Add workspace…", "Start", "Send to chat" and a linked chat's focus: it sets its
 -- title to one of Model's *_TITLE sentinels, the window takes that as the request and
 -- acknowledges it (the title reverts), then runs the key prompt, opens an omp chat per kv
@@ -1006,6 +1061,8 @@ tern.on("title", function(ev: TitleEvent, cx: WindowCx)
 			end
 		elseif type(req) == "table" and type(req.resume) == "string" then
 			resume(cx, req.resume)
+		elseif type(req) == "table" and type(req.unlink) == "table" then
+			unlink(cx, req.unlink)
 		end
 		return
 	end
